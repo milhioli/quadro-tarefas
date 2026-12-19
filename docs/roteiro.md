@@ -156,7 +156,7 @@
 >   - **Decisões do usuário:**
 >     - o servidor roda no Mac dele, no mesmo modo público da 2b;
 >     - o acesso é só pela rede privada do Tailscale (grátis, HTTPS em `*.ts.net`), nunca pela internet aberta;
->     - o banco é uma cópia (`VACUUM INTO`) do banco que eles usavam no Windows, e não um banco novo.
+>     - o banco seria uma cópia (`VACUUM INTO`) do banco do Windows. **Mudou no mesmo dia:** o banco começa do zero, porque o usuário está sem acesso à máquina Windows. O admin `_00` sai do `QUADRO_ADMIN_EMAIL` no primeiro acesso.
 >   - **Descartados:**
 >     - **Vercel:** o disco das funções é só de leitura e o `/tmp` some. Cada instância tem a própria memória, onde ficam o login pendente e os limites de taxa. Usar a Vercel exigiria trocar o SQLite por um banco remoto e reescrever as transações.
 >     - **VPS grátis da Oracle:** o cadastro pede cartão, a cota de ARM caiu pela metade em 2026 e costuma faltar máquina. Além disso, abriria o app na internet antes das validações da 2b.
@@ -174,10 +174,27 @@
 >     - o `npm run test:e2e` continua valendo agora, porque o projeto `producao` testa o build com a CSP estrita que a versão de casa serve.
 >   - **Dependências:** o primeiro `npm run typecheck` neste Mac falhou com `tsc: command not found`. As dependências nunca tinham sido instaladas aqui, então o próximo passo é o `npm ci`.
 >   - **Commit e push (19/12):** a pedido do usuário, antes de ele informar o resultado dos testes desta leva. O worktree `~/.quadro/app` já pode sair da `main`.
+>   - **Testes (19/12):** o usuário rodou no Mac o `npm ci`, o typecheck, o `npm test` e o `npm run test:e2e`, e informou que **passaram**.
+>   - **Banco do zero (19/12):** o `docs/casa.md`, o `casa.env.example`, o `backup.sh` e o CLAUDE.md deixaram de falar da cópia do Windows. O teste humano agora espera a tela de primeiro acesso e o handle `_00` para o admin, e o item de apagar as contas de teste saiu.
+>   - **Worktree (19/12):** a pedido do usuário, o agente criou o `~/.quadro/app` (destacado no `66c9643`), com `npm ci` (0 vulnerabilidades) e `npm run build`. O CLAUDE.md abriu essa exceção: o agente cria e atualiza o worktree de código, e só ele. O resto do `~/.quadro/` continua fora do alcance dos agentes.
+>   - **Tailscale no Mac:** está instalado e conectado, e a máquina já se chama `quadro`. Os certificados HTTPS da tailnet ainda não estavam ligados.
+>   - **Configuração no Mac (19/12), pelo usuário:** ligou o HTTPS da tailnet, criou o client "Quadro casa", preencheu o `~/.quadro/casa.env`, instalou os LaunchAgents e rodou o `tailscale serve`.
+>     - **Primeira subida:** caiu com código 1. O usuário corrigiu o `casa.env` e o servidor subiu. O agente não leu o log nem o arquivo.
+>     - **Cópia fora do lugar:** uma cópia preenchida do `casa.env` ficou em `deploy/casa/casa.env`, dentro do repositório. O `.gitignore` a ignorava e ela nunca entrou em commit. O usuário a apagou.
+>   - **Teste humano, item 1 (19/12), conferido pelo agente:** passou.
+>     - O LaunchAgent está `running`.
+>     - Por `https://quadro.<tailnet>.ts.net`, a `/api/info` dá 200 com COOP e CORP, e o `/` dá 200 com a CSP estrita e `no-store`. Logo, o `tailscale serve` repassa o Host do navegador.
+>     - Um Host errado direto na porta 3002 dá 403.
+>     - Sem HSTS, como esperado (o Caddy não está na frente).
+>   - **Política do Tailscale (19/12):** o `docs/casa.md` passou a explicar como montar a política: convidar antes, apagar a regra que libera tudo, tirar o `funnel` de `nodeAttrs`, ela só em `quadro:443`, com um bloco `tests`. O usuário aplicou.
+>   - **Teste humano, itens 2 a 6 (19/12):** o usuário informou que está "funcionando", com o login dele, o acesso dela e a política do Tailscale. Ele não detalhou cada item.
+>     - O agente conferiu: o LaunchAgent do app está `running`, e a `/api/health` dá 200 pela tailnet.
+>     - O LaunchAgent do backup **ainda não rodou nenhuma vez** (`runs = 0`).
+>   - **A versão de casa está em uso.**
+>   - **Commit e push (19/12):** a pedido do usuário. Entraram o banco do zero, a exceção do worktree, a política do Tailscale e este andamento. O worktree `~/.quadro/app` continua no `66c9643`. A diferença é só de documentação e não muda o código que roda.
 >   - **Falta:**
->     1. os testes desta leva: `npm ci`, depois o typecheck, o `npm test` e o `npm run test:e2e` (na primeira vez, antes o `npx playwright install chromium`);
->     2. a configuração no Mac e o teste humano de `docs/casa.md`, que tem dois pontos a conferir primeiro: se o `tailscale serve` mantém o Host e se o Google aceita o redirect `.ts.net`;
->     3. registrar aqui o resultado dos dois.
+>     1. o item 7 (rodar o backup à mão e conferir o `backup: ok`) e o item 8 (reiniciar o Mac);
+>     2. depois: a Fase 3 (tempo real) segue a ordem do roteiro, e a publicação em VPS (2b) espera haver servidor e domínio.
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.

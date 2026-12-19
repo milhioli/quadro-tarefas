@@ -26,7 +26,7 @@ celular ou notebook (app Tailscale) ──HTTPS──▶ tailscale serve (no Mac
 | `~/.quadro/app/` | Um `git worktree` destacado deste repositório: o código que roda. Seu trabalho de dev (build, banco de dev, `.env`) não mexe nele. |
 | `~/.quadro/casa.env` | O ambiente (`chmod 600`), a partir de `deploy/casa/casa.env.example`. |
 | `~/.quadro/data/quadro.sqlite` | O banco real (com o `-wal` e o `-shm` ao lado). |
-| `~/.quadro/backups/` | Os backups diários e a cópia original que veio do Windows. |
+| `~/.quadro/backups/` | Os backups diários e as cópias manuais. |
 | `~/.quadro/logs/` | `app.log` (só método, caminho e status) e `backup.log`. |
 
 | Modelo no repositório | Para quê |
@@ -47,47 +47,54 @@ A porta é a 3002, para o `npm run dev` (3001) e o E2E (3101, 5273 e 3201) conti
    - **Machines, no Mac:**
      - renomeie a máquina para `quadro`, e o endereço fica `https://quadro.<tailnet>.ts.net`. O HTTPS publica esse nome nos logs públicos de certificados (Certificate Transparency), por isso ele é neutro;
      - use **Disable key expiry**, senão o Mac sai da rede em 180 dias.
-   - **Users:** convide sua noiva. Ela instala o app Tailscale no celular (e no notebook, se quiser) e entra com a conta dela.
-   - **Access controls:** a conta dela alcança só a porta 443 do Mac. Troque a política padrão (todo mundo alcança tudo) por algo assim, com os e-mails de vocês e o IP `100.x` do Mac, que aparece em Machines:
-     ```json
-     {
-       "hosts": { "quadro": "100.x.y.z" },
-       "grants": [
-         { "src": ["seu-email@exemplo.com"], "dst": ["*"], "ip": ["*"] },
-         { "src": ["email-dela@exemplo.com"], "dst": ["quadro"], "ip": ["tcp:443"] }
-       ]
-     }
-     ```
-     O editor do painel valida a sintaxe ao salvar. Confira lá se o formato atual ainda é esse.
+   - **Users:** convide sua noiva ("Invite users", com o e-mail dela). Ela instala o app Tailscale no celular (e no notebook, se quiser), entra com a conta dela e aceita o convite. **Faça isto antes da política abaixo:** depois que ela entrar, a página Users mostra o login exato dela.
+   - **Access controls:** a conta dela alcança só a porta 443 do Mac.
+     1. Descubra os três valores:
+        - o seu login é o que aparece em Users (`voce@github` se você entrou pelo GitHub, `voce@gmail.com` se entrou pelo Google);
+        - o login dela também aparece em Users;
+        - o IP `100.x` do Mac sai do `tailscale ip -4` ou da página Machines.
+     2. Abra o editor em JSON (o arquivo aceita comentários com `//`).
+     3. **Apague a regra que libera tudo para todos.** Na política padrão ela aparece como `{"src": ["*"], "dst": ["*"], "ip": ["*"]}` dentro de `grants`, ou como `{"action": "accept", "src": ["*"], "dst": ["*:*"]}` dentro de `acls`. As regras se somam: se essa ficar, a restrição não vale nada.
+     4. Se existir um `nodeAttrs` que dá o atributo `funnel`, apague-o também. Assim nem por engano o app vai para a internet.
+     5. Ponha no lugar (as outras seções, como `ssh`, podem ficar):
+        ```jsonc
+        {
+          "hosts": {
+            // O Mac (tailscale ip -4).
+            "quadro": "100.x.y.z"
+          },
+          "grants": [
+            // Você: tudo, entre todos os seus aparelhos.
+            { "src": ["SEU-LOGIN"], "dst": ["*"], "ip": ["*"] },
+            // Ela: só o app, na porta 443 do Mac.
+            { "src": ["LOGIN-DELA"], "dst": ["quadro"], "ip": ["tcp:443"] }
+          ],
+          // Conferidos a cada vez que se salva: o painel recusa uma política que os quebre.
+          "tests": [
+            { "src": "LOGIN-DELA", "accept": ["quadro:443"], "deny": ["quadro:22", "quadro:5173"] }
+          ]
+        }
+        ```
+     6. Salve (o editor valida a sintaxe) e use "Preview rules" com o usuário dela: o único destino precisa ser `quadro:443`.
 
 ### 2. Google
 No mesmo projeto do Google Cloud que você já usa:
-1. **Credentials, Create OAuth client ID, Web application.** Dê o nome "Quadro casa" e cadastre só o redirect `https://quadro.<tailnet>.ts.net/api/auth/google/callback`. O Google tem que aceitar o domínio `.ts.net`; se recusar, pare e replaneje.
+1. **Credentials, Create OAuth client ID, Web application.** Dê o nome "Quadro casa" e cadastre só o redirect `https://quadro.<tailnet>.ts.net/api/auth/google/callback`.
+   - Troque `<tailnet>` pelo nome da sua tailnet: no painel do Tailscale, DNS, "Tailnet name" (algo como `tail1a2b3c.ts.net`). O resto da URL fica exatamente assim.
+   - O redirect precisa bater caractere por caractere com o `APP_ORIGIN` + `/api/auth/google/callback`. Se for renomear a tailnet ou a máquina, faça isso **antes** de cadastrar.
+   - O Google tem que aceitar o domínio `.ts.net`. Se recusar, pare e replaneje.
 2. **Tela de consentimento** em **Testing**, com vocês dois como usuários de teste. Só eles conseguem entrar.
 
-O `sub` do Google é o mesmo em qualquer client, então as contas que vieram do Windows são reconhecidas pelo client novo.
-
-### 3. O banco do Windows
-1. **Na máquina Windows**, pare o servidor e copie o banco com `VACUUM INTO`, abrindo-o só para leitura. É o mesmo método da 2a. Copiar só o `.sqlite` perderia o que ainda está no `-wal`. No PowerShell:
-   ```powershell
-   node -e "const { DatabaseSync } = require('node:sqlite'); const [src, dest] = process.argv.slice(1); new DatabaseSync(src, { readOnly: true }).prepare('VACUUM INTO ?').run(dest)" "C:\caminho\do\quadro.sqlite" "$env:USERPROFILE\Desktop\quadro-copia.sqlite"
-   ```
-   O banco é o do `DB_PATH` do `.env` daquela máquina.
-2. **Traga a cópia** pelo Taildrop (o Windows entra na sua tailnet e envia o arquivo para o Mac) ou por um pendrive. **Nunca por e-mail nem por nuvem.** Depois apague a cópia do Windows e do pendrive.
-3. **No Mac:**
-   ```sh
-   mkdir -p ~/.quadro/data ~/.quadro/backups ~/.quadro/logs
-   chmod 700 ~/.quadro
-   mv ~/Downloads/quadro-copia.sqlite ~/.quadro/data/quadro.sqlite
-   cp ~/.quadro/data/quadro.sqlite ~/.quadro/backups/quadro-windows-original.sqlite
-   chmod 600 ~/.quadro/data/quadro.sqlite ~/.quadro/backups/quadro-windows-original.sqlite
-   sqlite3 ~/.quadro/data/quadro.sqlite "PRAGMA integrity_check"
-   ```
-   O último comando precisa responder `ok`. As migrações que faltarem rodam na primeira subida.
-4. **Daqui em diante o Mac é a fonte da verdade.** Não volte a usar o banco do Windows, para as duas cópias não divergirem.
+### 3. O banco (novo)
+O banco começa vazio. Não há nada a copiar: o servidor cria o arquivo e roda as migrações na primeira subida. Basta criar as pastas:
+```sh
+mkdir -p ~/.quadro/data ~/.quadro/backups ~/.quadro/logs
+chmod 700 ~/.quadro
+```
+O LaunchAgent sobe o servidor com `umask 077`, então o banco já nasce legível só por você.
 
 ### 4. O app
-1. **O código** (depois do commit desta etapa na `main`):
+1. **O código** (já feito em 19/12/2026, na `main`; um agente pode fazer isto a seu pedido, porque é só código):
    ```sh
    git -C ~/Documents/projects/quadro-tarefas worktree add --detach ~/.quadro/app main
    cd ~/.quadro/app && npm ci && npm run build
@@ -97,8 +104,17 @@ O `sub` do Google é o mesmo em qualquer client, então as contas que vieram do 
    cp ~/.quadro/app/deploy/casa/casa.env.example ~/.quadro/casa.env
    chmod 600 ~/.quadro/casa.env
    ```
-   Preencha o `APP_ORIGIN` com o endereço da tailnet, o `DB_PATH` com o caminho absoluto, o client "Quadro casa", o `QUADRO_ADMIN_EMAIL` (o mesmo e-mail do admin `_00`), o contato e o responsável.
-3. **Os LaunchAgents.** Confira antes que o `node --version` dá 24 ou mais.
+   Preencha:
+   - o `APP_ORIGIN` com o endereço da tailnet;
+   - o `DB_PATH` com o caminho absoluto;
+   - o client "Quadro casa";
+   - o `QUADRO_ADMIN_EMAIL`: o seu e-mail Google, que vira o admin `_00` no primeiro acesso;
+   - o contato e o responsável.
+3. **Os LaunchAgents.** São o jeito do macOS de manter um programa rodando sem uma janela de terminal aberta. Cada um é um arquivo `.plist` em `~/Library/LaunchAgents/` que diz ao `launchd` o que rodar e quando:
+   - `local.quadro.casa` sobe o servidor quando você faz login, reinicia se ele cair e segura o Mac acordado na tomada;
+   - `local.quadro.backup` roda o `backup.sh` todo dia às 3h30.
+
+   Só instale depois que o `casa.env` estiver preenchido. Sem ele, o servidor não sobe e o `launchd` fica tentando de novo a cada 30 segundos. Confira antes que o `node --version` dá 24 ou mais.
    ```sh
    sed -e "s|__NODE__|$(which node)|" -e "s|__HOME__|$HOME|g" ~/.quadro/app/deploy/casa/local.quadro.casa.plist.example > ~/Library/LaunchAgents/local.quadro.casa.plist
    sed -e "s|__HOME__|$HOME|g" ~/.quadro/app/deploy/casa/local.quadro.backup.plist.example > ~/Library/LaunchAgents/local.quadro.backup.plist
@@ -130,8 +146,8 @@ O `sub` do Google é o mesmo em qualquer client, então as contas que vieram do 
 Siga na ordem e pare no primeiro item que falhar.
 1. **O Tailscale mantém o Host.** Do Mac ou do celular, `curl -sI https://quadro.<tailnet>.ts.net/api/info` responde `200`, com `content-security-policy`, `cross-origin-opener-policy` e `cross-origin-resource-policy`. Um `403` quer dizer que o `tailscale serve` não repassa o Host do navegador: pare e replaneje.
 2. **O Google aceitou o redirect `.ts.net`** (passo 2 da configuração).
-3. **O seu login.** Você cai direto no quadro como `_00`, com as tarefas do Windows. Se aparecer a tela de primeiro acesso, **não preencha**: a conta não foi reconhecida. Pare e replaneje.
-4. **O login dela, pelo celular com o Tailscale ligado.** Se a conta dela veio do Windows, ela cai no próprio quadro; senão, faz o primeiro acesso. Montem um grupo (convite e aceite) e arrastem uma tarefa.
+3. **O seu login (primeiro).** Aparece a tela de primeiro acesso. Escolha o nome de usuário, e o handle sai `<nome>_00`, porque o seu e-mail é o `QUADRO_ADMIN_EMAIL`. O menu mostra "Contas". Se o handle não terminar em `_00`, pare: o e-mail do `casa.env` não bate com o da conta Google.
+4. **O login dela, pelo celular com o Tailscale ligado.** Ela faz o primeiro acesso e recebe o próprio número. Montem um grupo (convite e aceite) e arrastem uma tarefa.
 5. **Com o Tailscale desligado no celular**, o endereço não abre.
 6. **No DevTools do navegador:**
    - o cookie se chama `__Host-quadro_session`;
@@ -141,7 +157,6 @@ Siga na ordem e pare no primeiro item que falhar.
    - o `~/.quadro/logs/backup.log` termina com `backup: ok`, e o arquivo do dia aparece em `~/.quadro/backups/`;
    - restaure numa pasta temporária (ver "Restaurar") e confira o `integrity_check`.
 8. **Reinício:** depois de reiniciar o Mac e fazer login, o app volta sozinho.
-9. **Contas de teste:** em "Contas" (admin), desative e apague as contas de teste que vieram do Windows e que vocês não usam.
 
 Registre o resultado na seção "Andamento" do `docs/roteiro.md`.
 

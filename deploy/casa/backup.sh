@@ -6,8 +6,8 @@
 # - Usa a API de backup online do SQLite: é segura com o servidor rodando e com o WAL
 #   (copiar só o .sqlite perderia o que ainda está no -wal).
 # - Confere a cópia com integrity_check antes de guardá-la.
-# - Apaga as cópias diárias com mais de 30 dias. Cópias com outro nome (ex.: a original
-#   que veio do Windows) nunca são apagadas.
+# - Apaga as cópias diárias com mais de 30 dias. Cópias com outro nome (ex.: uma cópia
+#   manual antes de uma atualização) nunca são apagadas.
 # - Nunca imprime o conteúdo do banco.
 set -eu
 umask 077

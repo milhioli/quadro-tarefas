@@ -18,7 +18,7 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
 ## Regras deste projeto
 - O agente principal não roda testes, typecheck, `git diff` nem `git status`. A validação vai para o subagente `test-runner`; se o Stop hook pedir, vai também para o `e2e-validator`.
 - Nunca leia `.env`. Use o `.env.example`. O mesmo vale para o arquivo de ambiente do deploy (`deploy/.env`, `%USERPROFILE%\.quadro\deploy.env` ou `/etc/quadro/deploy.env`): use o `deploy/.env.example`.
-- Nunca leia, copie nem abra nada em `~/.quadro/` no Mac. Lá ficam a versão de casa (`casa.env`, o banco com contas reais, os backups e os logs) e, nos testes de deploy, o `deploy.env`. Para o ambiente, use o `deploy/casa/casa.env.example`.
+- Nunca leia, copie nem abra nada em `~/.quadro/` no Mac. Lá ficam a versão de casa (`casa.env`, o banco com contas reais, os backups e os logs) e, nos testes de deploy, o `deploy.env`. Para o ambiente, use o `deploy/casa/casa.env.example`. A única exceção é o worktree de código `~/.quadro/app` (ver "Versão de casa").
 - As versões são exatas e o `.npmrc` tem `ignore-scripts=true`. Nenhuma dependência fora da tabela do plano entra sem revisão. As dependências de runtime que tocam conteúdo externo ficam só no `server`:
   - `sax` 1.6.1 e `ical.js` 2.2.1 (agenda da Apple);
   - `openid-client` 6.8.9, com `oauth4webapi` 3.8.8 e `jose` fixado em 6.2.15 por `overrides` na raiz (login Google);
@@ -159,9 +159,10 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - O código que roda é um `git worktree` destacado em `~/.quadro/app`.
   - O `tailscale serve` termina o TLS em `https://quadro.<tailnet>.ts.net` e repassa para o Node. Ele faz o papel do Caddy, mas sem HSTS.
 - **Só a rede privada (tailnet) alcança o app. Nunca `tailscale funnel`** nem porta aberta no roteador: ir para a internet aberta é a publicação da 2b.
-- O banco veio de uma cópia (`VACUUM INTO`) do banco que o usuário usava no Windows. O Mac é a fonte da verdade.
+- O banco começou do zero: o banco do Windows ficou para trás, porque o usuário está sem acesso àquela máquina. O Mac é a fonte da verdade.
 - Backup diário com `deploy/casa/backup.sh` (API de backup online do SQLite, `integrity_check`, 30 dias).
 - **Agentes nunca leem, copiam nem abrem `~/.quadro/`.** Também não sobem nem param os LaunchAgents, e não rodam `tailscale serve` nem `funnel`. Tudo isso é com o usuário.
+  - A única exceção é o worktree de código `~/.quadro/app`. A pedido do usuário, um agente pode criá-lo ou atualizá-lo (`git worktree`, `git checkout --detach`, `npm ci`, `npm run build`), porque ali só há código.
 - O texto de "Onde ficam" na `/privacidade` descreve a versão de casa. Na publicação em VPS, ele volta a ser o do provedor e do país.
 
 ## Armadilhas conhecidas nos testes do web
