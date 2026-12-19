@@ -192,9 +192,17 @@
 >     - O LaunchAgent do backup **ainda não rodou nenhuma vez** (`runs = 0`).
 >   - **A versão de casa está em uso.**
 >   - **Commit e push (19/12):** a pedido do usuário. Entraram o banco do zero, a exceção do worktree, a política do Tailscale e este andamento. O worktree `~/.quadro/app` continua no `66c9643`. A diferença é só de documentação e não muda o código que roda.
->   - **Falta:**
->     1. o item 7 (rodar o backup à mão e conferir o `backup: ok`) e o item 8 (reiniciar o Mac);
->     2. depois: a Fase 3 (tempo real) segue a ordem do roteiro, e a publicação em VPS (2b) espera haver servidor e domínio.
+>   - **Teste humano, item 7 (19/12): backup aprovado.**
+>     - O usuário rodou o job à mão e informou que deu certo.
+>     - O agente conferiu no `launchd`: `runs = 1` e `last exit code = 0`. O `backup.sh` só sai com 0 depois que a cópia passa no `integrity_check` e é guardada.
+>   - **Teste humano, item 8 (19/12): reinício aprovado.**
+>     - O usuário reiniciou o Mac e fez login.
+>     - O agente conferiu: o boot foi às 19h55, o LaunchAgent subiu sozinho num processo novo (`runs = 1`), o `tailscale serve` continua configurado ("tailnet only") e a `/api/health` dá 200 pela tailnet.
+>     - Uma primeira resposta "funcionou" veio antes do reinício: o boot ainda era de 27/11 e o processo era o mesmo. Por isso o item só foi marcado depois do boot conferido.
+>   - **Commit e push (19/12):** a pedido do usuário, com o backup e o reinício aprovados.
+>   - **Versão de casa concluída e validada (19/12).** O teste humano de `docs/casa.md` passou nos 8 itens. Os itens 2 a 6 foram informados pelo usuário em conjunto, e os itens 1, 7 e 8 foram conferidos pelo agente.
+>   - **Próximo passo:** a Fase 3 (tempo real e presença), na ordem do roteiro, começando pelo plano próprio dela. A publicação em VPS (2b) espera haver servidor e domínio, com as pendências da 2b listadas acima.
+>   - **Como atualizar a versão de casa depois de cada fase:** backup manual, `git checkout --detach main`, `npm ci` e `npm run build` no `~/.quadro/app`, e depois `launchctl kickstart -k` (ver `docs/casa.md`).
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.
