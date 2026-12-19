@@ -1,6 +1,6 @@
 # Quadro de tarefas
 
-Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O desenvolvimento roda só em `127.0.0.1`; fora da máquina, só pelo pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy"). Em cada quadro: deck de tarefas à esquerda e quadro à direita, com colunas de segunda a sexta e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist.
+Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Em cada quadro: deck de tarefas à esquerda e quadro à direita, com colunas de segunda a sexta e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist.
 
 - O repositório usa npm workspaces: `shared/` (regras puras e zod), `server/` (Fastify + `node:sqlite`) e `web/` (React + Vite).
 - Exige Node ≥ 24.
@@ -18,6 +18,7 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
 ## Regras deste projeto
 - O agente principal não roda testes, typecheck, `git diff` nem `git status`. A validação vai para o subagente `test-runner`; se o Stop hook pedir, vai também para o `e2e-validator`.
 - Nunca leia `.env`. Use o `.env.example`. O mesmo vale para o arquivo de ambiente do deploy (`deploy/.env`, `%USERPROFILE%\.quadro\deploy.env` ou `/etc/quadro/deploy.env`): use o `deploy/.env.example`.
+- Nunca leia, copie nem abra nada em `~/.quadro/` no Mac. Lá ficam a versão de casa (`casa.env`, o banco com contas reais, os backups e os logs) e, nos testes de deploy, o `deploy.env`. Para o ambiente, use o `deploy/casa/casa.env.example`.
 - As versões são exatas e o `.npmrc` tem `ignore-scripts=true`. Nenhuma dependência fora da tabela do plano entra sem revisão. As dependências de runtime que tocam conteúdo externo ficam só no `server`:
   - `sax` 1.6.1 e `ical.js` 2.2.1 (agenda da Apple);
   - `openid-client` 6.8.9, com `oauth4webapi` 3.8.8 e `jose` fixado em 6.2.15 por `overrides` na raiz (login Google);
@@ -83,7 +84,7 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - Erros: 502 `UPSTREAM` ou `UPSTREAM_AUTH`. Depois de um 401/403, o servidor espera 15 min sem chamar a Apple.
 
 ## Login e sessão (Fase 2a; o plano é `docs/fase-2a.md`)
-- **Premissa:** o dev (`npm run dev`, `dev:e2e`) fica só em `127.0.0.1`. Fora da máquina, só pelo pacote de deploy (ver "Produção e deploy"), que liga HTTPS, cookies `__Host-`, limites, admin e `/privacidade`.
+- **Premissa:** o dev (`npm run dev`, `dev:e2e`) fica só em `127.0.0.1`. Fora da máquina, só pelo modo público: o pacote de deploy (ver "Produção e deploy") ou a versão de casa (ver "Versão de casa"). Ele liga HTTPS, cookies `__Host-`, limites, admin e `/privacidade`.
 - **Login Google** (`server/src/auth/googleProvider.ts`): authorization code com PKCE S256, `state` e `nonce`, e `enableNonRepudiationChecks` para conferir a assinatura do ID token. Sem ele, a assinatura não é verificada.
   - `state`, `nonce` e `code_verifier` ficam no servidor (`pendingLogins.ts`, 10 min, até 10 000 em andamento). O navegador guarda só o id no cookie `quadro_oauth` (`Path=/api/auth`) no local, ou `__Host-quadro_oauth` (`Secure`, `Path=/`) no deploy.
   - O callback consome o login pelo cookie, confere o `state` antes do provedor e monta a URL de volta pelo `APP_ORIGIN`, nunca pelo `Host`.
@@ -127,7 +128,7 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - Um teto atingido (20 grupos por dono, 50 membros e 20 convites pendentes por grupo, 500 tarefas por quadro, conteúdo por quadro ou por dono) responde 409 `CONFLICT` com a mensagem do teto.
   - Um convite recusado (ou a saída de um grupo) bloqueia o reconvite pelo mesmo dono por 30 dias, com mensagem neutra. Só existe 1 convite pendente por par.
   - O banco acima de `QUADRO_DB_MAX_MB` responde 503 `STORAGE_FULL` ao criar e ao editar tarefa. Ler e apagar continuam funcionando.
-- No dev, acesso só pela própria máquina. Não ponha IP da rede nas allowlists, não use `--host` e não abra túnel. Expor o app é só pelo pacote de deploy. O celular entra só pelo cabo USB, com `adb reverse tcp:5173 tcp:5173`. Os testes do guard travam que um Host ou Origin com IP da rede recebe 403.
+- No dev, acesso só pela própria máquina. Não ponha IP da rede nas allowlists, não use `--host` e não abra túnel. Expor o app é só pelo modo público (o pacote de deploy ou a versão de casa). O celular entra só pelo cabo USB, com `adb reverse tcp:5173 tcp:5173`. Os testes do guard travam que um Host ou Origin com IP da rede recebe 403.
 - Os erros vêm como `{ error: { code, message, issues? } }`, com mensagens em pt-BR.
 - O guard confere o `Host` por igualdade (`127.0.0.1`/`localhost` × `3001`/`5173`; no deploy, só o host do `APP_ORIGIN`) e o `Origin` contra uma allowlist. Ele lê sempre o header `Host` cru, nunca `request.hostname`. O proxy do Vite usa `changeOrigin: false`.
 - `GET /api/me` responde 200 com `{user: null}` sem sessão, e não 401: o Chromium escreveria o 401 no console, e a fixture do E2E reprovaria as jornadas.
@@ -150,6 +151,18 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - Imagens fixadas por versão e digest, com pelo menos 2 semanas.
   - O `.dockerignore` é uma allowlist.
   - O arquivo de ambiente fica fora do repositório e vai por `--env-file`.
+- **Em produção, o servidor nunca lê o `.env` do repositório** (`shouldLoadDotEnv` em `server/src/index.ts`): a configuração vem só do ambiente do processo.
+
+## Versão de casa (provisória, decidida em 19/12/2026; o passo a passo é `docs/casa.md`)
+- É o mesmo modo público, rodando no Mac do usuário até haver VPS e domínio, para ele e a noiva usarem.
+  - O Node fica em `127.0.0.1:3002` e é subido pelo LaunchAgent `local.quadro.casa` (`deploy/casa/`). O ambiente vem por `--env-file` do `~/.quadro/casa.env`.
+  - O código que roda é um `git worktree` destacado em `~/.quadro/app`.
+  - O `tailscale serve` termina o TLS em `https://quadro.<tailnet>.ts.net` e repassa para o Node. Ele faz o papel do Caddy, mas sem HSTS.
+- **Só a rede privada (tailnet) alcança o app. Nunca `tailscale funnel`** nem porta aberta no roteador: ir para a internet aberta é a publicação da 2b.
+- O banco veio de uma cópia (`VACUUM INTO`) do banco que o usuário usava no Windows. O Mac é a fonte da verdade.
+- Backup diário com `deploy/casa/backup.sh` (API de backup online do SQLite, `integrity_check`, 30 dias).
+- **Agentes nunca leem, copiam nem abrem `~/.quadro/`.** Também não sobem nem param os LaunchAgents, e não rodam `tailscale serve` nem `funnel`. Tudo isso é com o usuário.
+- O texto de "Onde ficam" na `/privacidade` descreve a versão de casa. Na publicação em VPS, ele volta a ser o do provedor e do país.
 
 ## Armadilhas conhecidas nos testes do web
 - O `PointerSensor` do dnd-kit sem restrição de distância começa o arraste no `pointerdown` e engole o clique. Nos testes, envolva os componentes com `TestDndContext` (`web/src/test/dnd.tsx`), que usa a mesma `POINTER_ACTIVATION` do App.

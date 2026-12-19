@@ -25,6 +25,12 @@ describe('PrivacyPage', () => {
     expect(screen.getByRole('link', { name: 'Voltar ao Quadro de tarefas' })).toHaveAttribute('href', '/');
   });
 
+  it('diz onde os dados ficam, sem marcador por preencher', () => {
+    const { container } = renderWithProviders(<PrivacyPage />, { boardId: null });
+    expect(screen.getByText(/computador pessoal do responsável pelo app, no Brasil/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\[[A-ZÀ-Ú ]+\]/);
+  });
+
   it('a tabela de prazos tem uma linha por dado', () => {
     renderWithProviders(<PrivacyPage />, { boardId: null });
     const table = screen.getByRole('table', { name: 'Prazos de guarda' });

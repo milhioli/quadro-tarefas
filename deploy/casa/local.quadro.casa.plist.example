@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent da versão de casa (docs/casa.md): sobe o servidor no login, reinicia se cair
+  e segura o Mac acordado enquanto ele estiver na tomada (caffeinate -s).
+
+  Antes de instalar em ~/Library/LaunchAgents/local.quadro.casa.plist, troque:
+    __NODE__  pelo caminho absoluto do node (o resultado de "which node", Node 24 ou mais);
+    __HOME__  pela sua pasta de usuário (ex.: /Users/voce).
+
+  O ambiente vem só do ~/.quadro/casa.env; o servidor não lê o .env do repositório em produção.
+  O log leva só método, caminho e status de cada requisição.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.quadro.casa</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-s</string>
+		<string>__NODE__</string>
+		<string>--env-file=__HOME__/.quadro/casa.env</string>
+		<string>--import</string>
+		<string>tsx</string>
+		<string>src/index.ts</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__HOME__/.quadro/app/server</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<!-- 077: o banco, o WAL e o log ficam legíveis só por você. -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.quadro/logs/app.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.quadro/logs/app.log</string>
+</dict>
+</plist>

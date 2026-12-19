@@ -2,7 +2,7 @@ import { useInfo } from '../../api/account';
 import { contactHref } from '../AppFooter';
 
 /** Data desta versão do texto (nunca a data de hoje: o texto muda só quando alguém o revisa). */
-export const PRIVACY_UPDATED_AT = '19 de novembro de 2026';
+export const PRIVACY_UPDATED_AT = '19 de dezembro de 2026';
 
 /** Os prazos da retenção (os mesmos do server/src/retention.ts e da sessão). */
 export const RETENTION_ROWS: ReadonlyArray<readonly [string, string]> = Object.freeze([
@@ -88,8 +88,8 @@ export function PrivacyPage() {
         <section>
           <h2>Onde ficam e por quanto tempo</h2>
           <p>
-            Os dados ficam num servidor em [PROVEDOR E PAÍS DO SERVIDOR], com cópia de segurança em [PROVEDOR E PAÍS DO
-            BACKUP].
+            Os dados ficam num computador pessoal do responsável pelo app, no Brasil, com cópias de segurança diárias no
+            mesmo computador. O acesso passa por uma rede privada (Tailscale), que não vê o conteúdo.
           </p>
           <div className="legal-page__table">
             <table>

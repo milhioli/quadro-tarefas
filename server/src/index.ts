@@ -22,9 +22,18 @@ export const DEFAULT_DB_PATH = resolve(REPO_ROOT, 'server', 'data', 'quadro.sqli
 /** Build do web (`npm run build`), servido pelo Fastify no deploy. */
 export const WEB_DIST_DIR = resolve(REPO_ROOT, 'web', 'dist');
 
+/**
+ * O .env da raiz é só do desenvolvimento. Em produção (o pacote de deploy ou a
+ * versão de casa, docs/casa.md), a configuração vem só do ambiente do processo:
+ * misturar o .env de dev traria o cliente Google, o ICLOUD_* ou o DB_PATH de dev.
+ */
+export function shouldLoadDotEnv(env: Env): boolean {
+  return env.NODE_ENV !== 'production';
+}
+
 export interface MainOptions {
   env?: Env;
-  /** Carrega o .env da raiz, se existir. Desligado nos testes. */
+  /** Carrega o .env da raiz, se existir (nunca em produção: ver shouldLoadDotEnv). Desligado nos testes. */
   loadDotEnv?: boolean;
   logger?: FastifyServerOptions['logger'];
   /** Linha de comando (padrão: process.argv). A agenda só liga com --agenda. */
@@ -46,7 +55,7 @@ const CALENDAR_OFF_MESSAGES: Partial<Record<CalendarOffReason, string>> = {
 };
 
 export async function main(options: MainOptions = {}): Promise<FastifyInstance> {
-  if (options.loadDotEnv ?? true) {
+  if ((options.loadDotEnv ?? true) && shouldLoadDotEnv(process.env)) {
     const envFile = resolve(REPO_ROOT, '.env');
     if (existsSync(envFile)) process.loadEnvFile(envFile);
   }

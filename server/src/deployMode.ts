@@ -5,10 +5,12 @@ import type { Env } from './config';
 /**
  * Modo de execução do servidor normal (`index.ts`).
  * - local: dev em 127.0.0.1, APP_ORIGIN http de loopback (como sempre foi).
- * - public: o pacote de deploy (`deploy/`), atrás do Caddy com TLS. Exige os
- *   dois sinais juntos: NODE_ENV=production (o Dockerfile define) e um
- *   APP_ORIGIN https. Um sinal sozinho é erro, para um dev nunca subir em
- *   modo público por engano, nem o deploy subir em modo local.
+ * - public: atrás de um proxy com TLS que repassa para 127.0.0.1. É o Caddy no
+ *   pacote de deploy (`deploy/`) e o `tailscale serve` na versão de casa
+ *   (`docs/casa.md`). Exige os dois sinais juntos: NODE_ENV=production (o
+ *   Dockerfile e o `casa.env` definem) e um APP_ORIGIN https. Um sinal sozinho
+ *   é erro, para um dev nunca subir em modo público por engano, nem o deploy
+ *   subir em modo local.
  */
 export type DeployMode = 'local' | 'public';
 

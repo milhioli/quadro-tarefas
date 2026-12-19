@@ -5,6 +5,8 @@ server/data/
 .env
 .env.*
 !.env.example
+# Versão de casa (docs/casa.md): o ambiente real fica em ~/.quadro/, nunca aqui.
+casa.env
 *.log
 .vite/
 e2e/test-results/

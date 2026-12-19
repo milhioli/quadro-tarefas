@@ -159,6 +159,11 @@ npm start          # servidor de produção (node --import tsx); exige NODE_ENV=
 - O arquivo de ambiente do deploy fica fora do repositório (veja `deploy/.env.example`) e vai sempre por `--env-file`.
 - No Google, o deploy usa um client OAuth próprio, com o redirect `https://<domínio>/api/auth/google/callback`. O teste local usa `https://localhost/api/auth/google/callback`.
 - Em produção, o servidor recusa a agenda da Apple global. A agenda por pessoa é a Fase 4.
+- Em produção, o servidor não lê o `.env` do repositório: a configuração vem só do ambiente do processo.
+
+### Versão de casa (provisória)
+
+Enquanto não há VPS nem domínio, o app pode rodar num Mac, no mesmo modo público, e ser acessado só pela rede privada do Tailscale (`https://quadro.<tailnet>.ts.net`), nunca pela internet aberta. O passo a passo está em `docs/casa.md`, e os modelos (ambiente, LaunchAgents e backup) estão em `deploy/casa/`.
 
 ## Estrutura
 
@@ -166,7 +171,8 @@ npm start          # servidor de produção (node --import tsx); exige NODE_ENV=
 shared/   regras puras e validação (slots, dias, cores, schemas zod, movimentos, whitelist do conteúdo rico)
 server/   API Fastify + SQLite (node:sqlite), guard de Host/Origin, login e sessão, rotas e repositórios
 web/      React + Vite: login, quadros e grupos, deck, quadro, calendário, modal da tarefa e editor TipTap
-deploy/   Dockerfile, compose (Caddy, app e Litestream), Caddyfile e configs do Litestream
+deploy/   Dockerfile, compose (Caddy, app e Litestream), Caddyfile e configs do Litestream;
+          deploy/casa/: modelos da versão de casa (Mac + Tailscale)
 ```
 
 ## Segurança

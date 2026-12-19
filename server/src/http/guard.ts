@@ -9,8 +9,8 @@ const CLIENT_HEADER_KEY = CLIENT_HEADER.toLowerCase();
 /**
  * Verifica o header Host por igualdade exata de hostname e porta.
  * Nada de startsWith/includes: `localhost.atacante.com` precisa falhar.
- * No deploy, o Host precisa ser exatamente o do APP_ORIGIN (o Caddy repassa o
- * Host do navegador). Sempre o header cru: nunca `request.hostname`, que com
+ * No deploy, o Host precisa ser exatamente o do APP_ORIGIN (o proxy, Caddy ou
+ * `tailscale serve`, repassa o Host do navegador). Sempre o header cru: nunca `request.hostname`, que com
  * trustProxy seguiria o X-Forwarded-Host.
  */
 export function isAllowedHost(host: string | undefined, options: GuardOptions): boolean {

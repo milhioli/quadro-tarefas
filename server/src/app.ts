@@ -61,8 +61,9 @@ export interface BuildAppOptions {
   /** Build do web (deploy e E2E de produção). Ausente = só a API, como no dev (o Vite serve o web). */
   webDist?: WebDist;
   /**
-   * Atrás do Caddy, no mesmo namespace de rede: o IP do cliente vem do
-   * X-Forwarded-For que o Caddy grava. Só no modo público; nunca `true`.
+   * Atrás do proxy em 127.0.0.1 (o Caddy no deploy, o `tailscale serve` na
+   * versão de casa): o IP do cliente vem do X-Forwarded-For que o proxy grava.
+   * Só no modo público; nunca `true`.
    */
   behindProxy?: boolean;
   /** Troca pontual dos limites de taxa (testes). Padrão: RATE_LIMITS. */

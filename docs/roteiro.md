@@ -151,6 +151,33 @@
 >       4. o commit, com o pedido do usuário.
 >
 >       Antes de publicar: o provedor e o país da VPS e do bucket no texto da `/privacidade`, com revisão jurídica.
+> - **Versão de casa (decidida em 19/12/2026, provisória):**
+>   - **Por quê:** o usuário quer uma versão gratuita para ele e a noiva usarem já, enquanto não há VPS nem domínio. A publicação em VPS (2b) continua sendo o destino, e o que está acima fica como registro.
+>   - **Decisões do usuário:**
+>     - o servidor roda no Mac dele, no mesmo modo público da 2b;
+>     - o acesso é só pela rede privada do Tailscale (grátis, HTTPS em `*.ts.net`), nunca pela internet aberta;
+>     - o banco é uma cópia (`VACUUM INTO`) do banco que eles usavam no Windows, e não um banco novo.
+>   - **Descartados:**
+>     - **Vercel:** o disco das funções é só de leitura e o `/tmp` some. Cada instância tem a própria memória, onde ficam o login pendente e os limites de taxa. Usar a Vercel exigiria trocar o SQLite por um banco remoto e reescrever as transações.
+>     - **VPS grátis da Oracle:** o cadastro pede cartão, a cota de ARM caiu pela metade em 2026 e costuma faltar máquina. Além disso, abriria o app na internet antes das validações da 2b.
+>   - **Plano:** guardado em `docs/casa.md`. O `tailscale serve` faz o papel do Caddy, e o Node fica em `127.0.0.1:3002`, subido por um LaunchAgent com `caffeinate -s`. O código que roda é um `git worktree` em `~/.quadro/app`, e o ambiente, o banco, os backups e os logs ficam em `~/.quadro/`, que agentes nunca leem.
+>   - **Feito no repositório (19/12):**
+>     - **Servidor:** em produção, ele nunca lê o `.env` do repositório (`shouldLoadDotEnv` em `server/src/index.ts`, com teste).
+>     - **`/privacidade`:** "Onde ficam" agora descreve a versão de casa (computador pessoal no Brasil, backups diários no mesmo computador, acesso pela rede privada), e o `PRIVACY_UPDATED_AT` mudou para 19/12/2026. Um teste garante que nenhum marcador `[...]` ficou sem preencher.
+>     - **Comentários** do `deployMode`, do `app` e do `guard` falam de "proxy em 127.0.0.1" em vez de só Caddy.
+>     - **`deploy/casa/`:** os modelos `casa.env.example`, os dois LaunchAgents (`plutil -lint` OK) e o `backup.sh` (`sh -n` OK). O `.gitignore` ganhou o `casa.env`.
+>     - **Documentação:** `docs/casa.md`, CLAUDE.md (seção "Versão de casa", premissas e a regra de `~/.quadro/`) e README.
+>   - **Validação:**
+>     - Este Mac não tem o `test-runner`, o `e2e-validator` nem os hooks (`~/.claude/agents` não existe), então os testes desta leva ainda não rodaram. Falta o usuário rodar o typecheck, o `npm test` e o `npm run test:e2e`, ou trazer a configuração global da máquina Windows.
+>   - **O que muda na lista "Falta" da 2b:**
+>     - as checagens de Docker e o teste humano com Docker ficam para quando houver VPS;
+>     - o `npm run test:e2e` continua valendo agora, porque o projeto `producao` testa o build com a CSP estrita que a versão de casa serve.
+>   - **Dependências:** o primeiro `npm run typecheck` neste Mac falhou com `tsc: command not found`. As dependências nunca tinham sido instaladas aqui, então o próximo passo é o `npm ci`.
+>   - **Commit e push (19/12):** a pedido do usuário, antes de ele informar o resultado dos testes desta leva. O worktree `~/.quadro/app` já pode sair da `main`.
+>   - **Falta:**
+>     1. os testes desta leva: `npm ci`, depois o typecheck, o `npm test` e o `npm run test:e2e` (na primeira vez, antes o `npx playwright install chromium`);
+>     2. a configuração no Mac e o teste humano de `docs/casa.md`, que tem dois pontos a conferir primeiro: se o `tailscale serve` mantém o Host e se o Google aceita o redirect `.ts.net`;
+>     3. registrar aqui o resultado dos dois.
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.

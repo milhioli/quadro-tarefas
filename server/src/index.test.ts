@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTempDb, type TempDb } from '../test/helpers/tempDb';
-import { DEFAULT_DB_PATH, isEntrypoint, main } from './index';
+import { DEFAULT_DB_PATH, isEntrypoint, main, shouldLoadDotEnv } from './index';
 
 let temp: TempDb | undefined;
 afterEach(() => {
@@ -191,6 +191,18 @@ describe('main', () => {
 
   it('o banco padrão fica em server/data', () => {
     expect(DEFAULT_DB_PATH.replaceAll('\\', '/')).toMatch(/server\/data\/quadro\.sqlite$/);
+  });
+});
+
+describe('shouldLoadDotEnv', () => {
+  it('lê o .env da raiz no desenvolvimento', () => {
+    expect(shouldLoadDotEnv({})).toBe(true);
+    expect(shouldLoadDotEnv({ NODE_ENV: 'development' })).toBe(true);
+    expect(shouldLoadDotEnv({ NODE_ENV: 'test' })).toBe(true);
+  });
+
+  it('nunca lê o .env em produção (deploy e versão de casa)', () => {
+    expect(shouldLoadDotEnv({ NODE_ENV: 'production' })).toBe(false);
   });
 });
 

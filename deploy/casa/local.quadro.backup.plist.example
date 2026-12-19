@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Backup diário da versão de casa (docs/casa.md), às 3h30. Se o Mac estiver dormindo nessa
+  hora, o launchd roda o job quando ele acordar.
+
+  Antes de instalar em ~/Library/LaunchAgents/local.quadro.backup.plist, troque:
+    __HOME__  pela sua pasta de usuário (ex.: /Users/voce).
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.quadro.backup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>__HOME__/.quadro/app/deploy/casa/backup.sh</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>3</integer>
+		<key>Minute</key>
+		<integer>30</integer>
+	</dict>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.quadro/logs/backup.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.quadro/logs/backup.log</string>
+</dict>
+</plist>
