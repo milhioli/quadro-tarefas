@@ -5,6 +5,7 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
 - **Contas:** cada pessoa entra com Google e escolhe um nome de usuário. O sistema acrescenta um número, e o resultado (ex.: `ana_07`) é o nome pelo qual os outros a encontram.
 - **Quadros:** cada conta tem o seu quadro pessoal. Um **grupo** tem um quadro compartilhado: quem criou convida pelo nome de usuário, e a pessoa aceita ou recusa.
 - **Tempo real:** o que uma pessoa faz num quadro aparece para as outras sem recarregar. Se a conexão cair, o cabeçalho mostra "Reconectando…", e o quadro se acerta sozinho quando ela volta. Quem é removido de um grupo deixa de ver o quadro na hora.
+- **Presença:** num grupo, as bolinhas no cabeçalho mostram quem mais está com o quadro aberto agora. No computador, você vê também o ponteiro da outra pessoa, com o nome, e um fantasma da tarefa que ela está arrastando, no horário de destino. No celular e no tablet, só as bolinhas: o toque nunca é transmitido.
 - **Menu lateral:** fica fechado e abre pelo botão **Menu** do cabeçalho. Em cima, a seção **Quadros** tem um botão para cada quadro, além de "Novo grupo", "Pessoas do grupo" e os convites. Embaixo fica a conta: "Minha conta", "Contas" (admin) e "Sair". Quando há convite, o botão **Menu** mostra quantos.
 - **Cabeçalho** numa linha só: o menu, o nome do quadro aberto, o calendário e as ações.
 - **Deck** à esquerda com as tarefas ainda não agendadas. Ele pode ser **recolhido**: vira um ícone de caixa de entrada à esquerda do quadro, que ganha a largura. Soltar uma tarefa no ícone devolve a tarefa ao deck.
@@ -202,7 +203,8 @@ No desenvolvimento, o app roda **só em `127.0.0.1`**. Publicado, ele roda **atr
   - O WebSocket só entrega eventos. Toda mudança continua pela API, com as mesmas regras.
   - O upgrade confere o `Host` e a `Origin` exata **antes** de ler o cookie, e depois a sessão, os limites de taxa e os tetos de conexões (por sessão, por pessoa, por IP e no total).
   - É o único caminho de upgrade do servidor: qualquer outro responde 404.
-  - A mensagem do cliente tem no máximo 1 KiB e só serve para assinar um quadro, com a mesma checagem de membro da API.
+  - A mensagem do cliente tem no máximo 256 bytes. Ela serve para assinar um quadro, com a mesma checagem de membro da API, ou para a presença (o ponteiro e o arraste).
+  - Na presença, a identidade vem só da sessão: o servidor reconstrói o que repassa. A tarefa do arraste é conferida contra o quadro assinado, e cada socket e cada pessoa têm um limite de mensagens por segundo. A presença fica só na memória e nunca vai ao banco nem ao log.
   - Sair do grupo, ser removido, apagar o quadro, sair da conta, desativar e apagar a conta fecham as conexões na hora. A cada 30 s, o servidor também confere de novo a sessão e o vínculo com o quadro.
   - Um cliente que não lê é derrubado quando a fila de saída dele passa de 1 MiB, para não prender a memória do servidor.
   - O log do WebSocket guarda só o status e o código de fechamento: nunca IP, cookie, `Origin`, quadro ou headers.

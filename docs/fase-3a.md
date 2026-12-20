@@ -62,6 +62,7 @@
 
 ## Protocolo (`shared/src/events.ts`, exportado no `index.ts`)
 - **Cliente → servidor:** só `{t:'sub', boardId}` (zod `strictObject`), com no máximo 1 KiB. Cada socket tem uma assinatura, e um `sub` novo troca a anterior.
+  - **Mudou na 3b.1 (20/12/2026):** o cliente também manda `cursor` e `drag`, o `sub` ganhou `cursors` e o limite caiu para 256 bytes. O que vale agora está em `docs/fase-3b1-presenca.md` e na seção "Tempo real" do `CLAUDE.md`.
 - **Servidor → cliente:** todo evento leva `boardId` (O3). O cliente valida cada evento com os schemas do `shared` e descarta o que não for do quadro assinado.
 
   | Evento | Quando |

@@ -1,15 +1,20 @@
 /**
- * matchMedia controlável nos testes (o jsdom não implementa). Só a query de
- * largura máxima (layout mobile) responde a `setViewport`; o resto é falso.
+ * matchMedia controlável nos testes (o jsdom não implementa):
+ * - a query de largura máxima (layout mobile) casa só no `mobile`;
+ * - a de ponteiro fino (mouse) casa só no `desktop`. O `tablet` é a tela larga
+ *   sem mouse: um tablet ou um celular deitado;
+ * - o resto é falso.
  */
 
-type Viewport = 'mobile' | 'desktop';
+type Viewport = 'mobile' | 'desktop' | 'tablet';
 
 let current: Viewport = 'desktop';
 const listeners = new Set<() => void>();
 
 function matches(query: string): boolean {
-  return current === 'mobile' && query.includes('max-width');
+  if (query.includes('max-width')) return current === 'mobile';
+  if (query.includes('pointer: fine') || query.includes('hover: hover')) return current === 'desktop';
+  return false;
 }
 
 export function installMatchMedia(): void {

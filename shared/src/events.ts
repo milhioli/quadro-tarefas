@@ -16,8 +16,17 @@ export const WS_PATH = '/ws';
 /** Versão do quadro nas respostas 2xx da lista e das mutações de tarefa. */
 export const BOARD_VERSION_HEADER = 'X-Quadro-Board-Version';
 
-/** Tamanho máximo de uma mensagem do cliente, em bytes (o `maxPayload` do servidor). */
-export const WS_MAX_CLIENT_MESSAGE_BYTES = 1024;
+/**
+ * Tamanho máximo de uma mensagem do cliente, em bytes (o `maxPayload` do
+ * servidor). A maior mensagem válida (um `cursor` ou um `drag`) tem cerca de 100.
+ */
+export const WS_MAX_CLIENT_MESSAGE_BYTES = 256;
+
+/**
+ * Pessoas num evento de presença: o teto de inscritos por quadro (200, no
+ * `boardHub`) é o máximo de pessoas que podem estar numa sala.
+ */
+export const PRESENCE_MAX_USERS = 200;
 
 /** Códigos de fechamento do socket. Os 4xxx são do app; 1001 e 1009 são do protocolo. */
 export const WS_CLOSE = Object.freeze({
@@ -82,15 +91,73 @@ export const positionChangeSchema = z.strictObject({
 
 export type PositionChange = z.infer<typeof positionChangeSchema>;
 
-// ---------- Cliente → servidor ----------
+// ---------- Presença (Fase 3b.1) ----------
+//
+// Efêmera: nunca vai ao banco nem ao log. O servidor nunca aceita do cliente
+// quem é a pessoa: tudo o que ele repassa é reconstruído com o `userId` da sessão.
 
-/** A única mensagem do cliente: assinar um quadro. Um `sub` novo troca o anterior. */
-export const clientMessageSchema = z.strictObject({
-  t: z.literal('sub'),
-  boardId: idSchema,
+const presenceDaySchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(DAY_COUNT - 1);
+// Até a 3b.2 (grade por quadro), o horário vai de 0 a SLOT_COUNT - 1.
+const presenceSlotSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(SLOT_COUNT - 1);
+/** Posição dentro da célula, de 0 a 1. O zod 4 já recusa NaN e Infinity. */
+const fractionSchema = z.number().min(0).max(1);
+
+/** Onde está o ponteiro: a célula e a posição dentro dela (independe do tamanho da tela). */
+export const cursorPointSchema = z.strictObject({
+  day: presenceDaySchema,
+  slot: presenceSlotSchema,
+  fx: fractionSchema,
+  fy: fractionSchema,
 });
 
+/** Uma célula do quadro, destino de um arraste. */
+export const presenceCellSchema = z.strictObject({ day: presenceDaySchema, slot: presenceSlotSchema });
+
+/** Um arraste em andamento: a tarefa e o destino (`null` = fora de uma célula, como o deck). */
+export const dragStateSchema = z.strictObject({ taskId: idSchema, over: presenceCellSchema.nullable() });
+
+export type CursorPoint = z.infer<typeof cursorPointSchema>;
+export type PresenceCell = z.infer<typeof presenceCellSchema>;
+export type DragState = z.infer<typeof dragStateSchema>;
+
+/** O estado de uma pessoa num quadro, como o servidor o repassa. */
+export const presenceUserSchema = z.strictObject({
+  userId: idSchema,
+  cursor: cursorPointSchema.nullable(),
+  drag: dragStateSchema.nullable(),
+});
+
+export type PresenceUser = z.infer<typeof presenceUserSchema>;
+
+/** Arredonda a posição na célula a 0,01: o mesmo valor no cliente e no servidor, e menos bytes. */
+export function roundFraction(value: number): number {
+  return Math.min(1, Math.max(0, Math.round(value * 100) / 100));
+}
+
+// ---------- Cliente → servidor ----------
+
+/**
+ * - `sub`: assina um quadro (um `sub` novo troca o anterior). `cursors: true`
+ *   pede o ponteiro e o arraste dos outros (o desktop); o celular não pede.
+ * - `cursor`: onde está o ponteiro (`null` = saiu do quadro ou a aba ficou oculta).
+ * - `drag`: o arraste em andamento (`null` = terminou).
+ */
+export const clientMessageSchema = z.discriminatedUnion('t', [
+  z.strictObject({ t: z.literal('sub'), boardId: idSchema, cursors: z.boolean().optional() }),
+  z.strictObject({ t: z.literal('cursor'), at: cursorPointSchema.nullable() }),
+  z.strictObject({ t: z.literal('drag'), drag: dragStateSchema.nullable() }),
+]);
+
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
+export type PresenceMessage = Extract<ClientMessage, { t: 'cursor' | 'drag' }>;
 
 // ---------- Servidor → cliente ----------
 
@@ -108,9 +175,23 @@ export const serverEventSchema = z.discriminatedUnion('t', [
   }),
   // Membros, nome ou dono mudaram. Não tem versão: o cliente só refaz as consultas de quadros e membros.
   z.strictObject({ t: z.literal('members.changed'), boardId: idSchema }),
+  // Presença: quem está com o quadro aberto (só ids; o nome vem da lista de membros).
+  z.strictObject({
+    t: z.literal('online'),
+    boardId: idSchema,
+    userIds: z.array(idSchema).max(PRESENCE_MAX_USERS),
+  }),
+  // Presença: o ponteiro e o arraste de quem mudou desde o último envio.
+  z.strictObject({
+    t: z.literal('presence'),
+    boardId: idSchema,
+    users: z.array(presenceUserSchema).max(PRESENCE_MAX_USERS),
+  }),
 ]);
 
 export type ServerEvent = z.infer<typeof serverEventSchema>;
+/** Os eventos da presença: vão para um store próprio, nunca para o cache das tarefas. */
+export type PresenceEvent = Extract<ServerEvent, { t: 'online' | 'presence' }>;
 /** Os eventos que mudam as tarefas e levam `version`. */
 export type BoardTaskEvent = Extract<
   ServerEvent,

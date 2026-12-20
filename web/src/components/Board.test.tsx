@@ -21,6 +21,22 @@ function renderBoard(todayIso: string, tasks = [makeTask({ id: 1, title: 'Reuni�
 }
 
 describe('Board', () => {
+  it('desenha o overlay dentro da área que rola, depois da tabela', () => {
+    render(
+      <TestDndContext>
+        <Board
+          columns={boardColumns(d('2026-11-13'))}
+          layout={boardLayout([])}
+          onOpenTask={() => {}}
+          overlay={<div data-testid="camada" />}
+        />
+      </TestDndContext>,
+    );
+    const layer = screen.getByTestId('camada');
+    expect(layer.parentElement).toHaveClass('board__scroll');
+    expect(layer.previousElementSibling?.tagName).toBe('TABLE');
+  });
+
   it('tem as colunas de segunda a domingo da semana e 34 linhas de horário', () => {
     renderBoard('2026-11-13');
     const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);

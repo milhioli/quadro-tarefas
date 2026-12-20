@@ -47,7 +47,15 @@ describe('createConnectionRegistry', () => {
     const a = connect(registry, ana);
     const b = connect(registry, anaPhone);
     const c = connect(registry, bia);
-    expect(a).toMatchObject({ userId: 1, tokenHash: 'h-ana-1', ipKey: null, boardId: null, alive: true });
+    expect(a).toMatchObject({
+      userId: 1,
+      tokenHash: 'h-ana-1',
+      ipKey: null,
+      boardId: null,
+      cursors: false,
+      missedPresence: false,
+      alive: true,
+    });
     expect(new Set([a.id, b.id, c.id]).size).toBe(3);
     expect(registry.forSession('h-ana-1')).toEqual([a]);
     expect(registry.forUser(1)).toEqual([a, b]);

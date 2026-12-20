@@ -173,6 +173,16 @@ Com as duas contas no mesmo grupo, uma no Mac e a outra no celular (ou numa jane
    - o status pode aparecer como 101 ou, se a conexão for por HTTP/2, como 200. Os dois estão certos;
    - o console não mostra violação de CSP.
 
+### Presença (desde a Fase 3b.1)
+Com as duas contas no mesmo grupo, uma no Mac e a outra no celular ou noutro computador:
+1. **As bolinhas.** Com as duas no grupo, cada uma vê no cabeçalho a bolinha da outra, com a inicial e a cor. Passando o mouse, aparecem o nome e o handle. No "Meu quadro", não aparece bolinha nenhuma.
+2. **Saída.** Quando uma fecha a aba ou troca de quadro, a bolinha dela some da outra em menos de um segundo.
+3. **O ponteiro** (os dois no computador). Mova o mouse sobre o quadro num deles. No outro, a seta aparece com o nome e anda sem travar. Tirando o mouse do quadro, a seta some.
+4. **O fantasma** (os dois no computador). Arraste uma tarefa sem soltar. O outro vê um cartão translúcido no horário de destino, com o nome de quem arrasta. Ao soltar, o fantasma some e a tarefa aparece no lugar.
+5. **No celular, só as bolinhas.** O celular mostra a bolinha de quem está no computador e nunca mostra seta nem fantasma. Mexer no celular não faz aparecer nada no computador.
+   - Deitado, o celular mostra o quadro da semana, mas arrastar uma tarefa nele também não faz aparecer fantasma no computador: só a tarefa no lugar novo, depois de soltar.
+6. **A `/privacidade`** fala da presença em "O que coletamos", "Quem vê" e nos prazos.
+
 Registre o resultado na seção "Andamento" do `docs/roteiro.md`.
 
 ## No dia a dia

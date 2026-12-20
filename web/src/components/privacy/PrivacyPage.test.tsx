@@ -38,6 +38,23 @@ describe('PrivacyPage', () => {
     expect(within(table).getByRole('rowheader', { name: 'Conta sem nenhum acesso' })).toBeInTheDocument();
   });
 
+  it('explica a presença: o que é, quem vê, que não é gravada e o prazo', () => {
+    renderWithProviders(<PrivacyPage />, { boardId: null });
+    const section = (name: string) =>
+      screen.getByRole('heading', { level: 2, name }).closest('section') as HTMLElement;
+    const collected = section('O que coletamos');
+    expect(within(collected).getByText(/onde está o seu ponteiro e qual tarefa você está arrastando/)).toBeInTheDocument();
+    expect(within(collected).getByText(/só na memória do servidor e não é gravado/)).toBeInTheDocument();
+    expect(within(section('Para que usamos')).getByText(/quem está junto com você num quadro de grupo/)).toBeInTheDocument();
+    const who = section('Quem vê');
+    expect(within(who).getByText(/com o mesmo quadro aberto na mesma hora/)).toBeInTheDocument();
+    expect(within(who).getByText(/podem notar a que horas você abre o quadro/)).toBeInTheDocument();
+    expect(within(who).getByText(/No seu quadro pessoal, ninguém vê nada disso/)).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Prazos de guarda' });
+    const row = within(table).getByRole('rowheader', { name: /^Presença num quadro de grupo/ }).closest('tr') as HTMLElement;
+    expect(row).toHaveTextContent('Só enquanto o quadro está aberto, na memória do servidor. Não é gravada.');
+  });
+
   it('o contato e o responsável vêm do servidor; o contato vira mailto', async () => {
     renderWithProviders(<PrivacyPage />, { boardId: null });
     const links = await screen.findAllByRole('link', { name: 'contato@example.com' });

@@ -9,6 +9,7 @@ import {
   type Announcements,
   type CollisionDetection,
   type DragEndEvent,
+  type DragOverEvent,
   type DragStartEvent,
   type ScreenReaderInstructions,
 } from '@dnd-kit/core';
@@ -33,11 +34,15 @@ import {
   describeDropTarget,
   dropToMove,
   keepOverlayUnderPointer,
+  parseDropId,
   parseTaskDragId,
 } from './lib/dnd';
-import { useMediaQuery, MOBILE_QUERY } from './lib/useMediaQuery';
+import { FINE_POINTER_QUERY, useMediaQuery, MOBILE_QUERY } from './lib/useMediaQuery';
 import { useToday } from './lib/useToday';
 import { ConnectionNotice } from './realtime/ConnectionNotice';
+import { OnlineAvatars } from './realtime/OnlineAvatars';
+import { PresenceLayer } from './realtime/PresenceLayer';
+import { isTouch } from './realtime/presence';
 import { useBoardSocket } from './realtime/useBoardSocket';
 
 export const NOTICE_TIMEOUT_MS = 5000;
@@ -99,7 +104,13 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
   const tasksQuery = useTasks();
   // Tempo real: o que outra pessoa faz no quadro chega por aqui, sem recarregar.
   // O status vai só para o aviso: mudar de status não redesenha o App.
-  const socketStatus = useBoardSocket(useBoardId());
+  // O desktop com mouse pede, manda e desenha o ponteiro e o arraste. O celular,
+  // o tablet e o celular deitado só mostram quem está no quadro (R1 da revisão).
+  const finePointer = useMediaQuery(FINE_POINTER_QUERY);
+  const drawsPresence = !isMobile && finePointer;
+  const boardId = useBoardId();
+  const realtime = useBoardSocket(boardId, { cursors: drawsPresence });
+  const { emitter } = realtime;
   const moveTask = useMoveTask();
   const resizeTask = useResizeTask();
   const resetBoard = useResetBoard();
@@ -158,11 +169,29 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
   const closeModal = useCallback(() => setModal({ kind: 'closed' }), []);
 
   function handleDragStart(event: DragStartEvent): void {
-    setActiveTaskId(parseTaskDragId(event.active.id));
+    const taskId = parseTaskDragId(event.active.id);
+    setActiveTaskId(taskId);
+    // Presença: as outras pessoas veem o fantasma da tarefa no destino, antes de soltar.
+    // O arraste pelo toque nunca é transmitido.
+    if (taskId !== null && !isTouch(event.activatorEvent)) emitter.drag({ taskId, over: null });
+  }
+
+  function handleDragOver(event: DragOverEvent): void {
+    const taskId = parseTaskDragId(event.active.id);
+    if (taskId === null || isTouch(event.activatorEvent)) return;
+    const target = parseDropId(event.over?.id);
+    // Fora de uma célula (o deck, fora de tudo): sem fantasma no quadro.
+    emitter.drag({ taskId, over: target?.kind === 'cell' ? { day: target.day, slot: target.slot } : null });
+  }
+
+  function handleDragCancel(): void {
+    setActiveTaskId(null);
+    emitter.drag(null);
   }
 
   function handleDragEnd(event: DragEndEvent): void {
     setActiveTaskId(null);
+    emitter.drag(null);
     const intent = dropToMove(tasks ?? [], event.active.id, event.over?.id);
     if (!intent) return;
     moveTask.mutate(intent, {
@@ -220,8 +249,9 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
         sensors={sensors}
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
-        onDragCancel={() => setActiveTaskId(null)}
+        onDragCancel={handleDragCancel}
         accessibility={{ announcements, screenReaderInstructions }}
       >
         <Deck
@@ -236,6 +266,11 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
           onOpenTask={openTask}
           onResizeTask={handleResize}
           eventsByDay={calendarEvents}
+          overlay={
+            drawsPresence ? (
+              <PresenceLayer boardId={boardId} presence={realtime.presence} emitter={emitter} tasks={tasks} />
+            ) : undefined
+          }
         />
         <DragOverlay dropAnimation={null} modifiers={[keepOverlayUnderPointer]}>
           {activeTask ? <TaskCardView task={activeTask} overlay /> : null}
@@ -250,7 +285,8 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
       <header className="app-header">
         <div className="app-header__lead">
           {headerLead}
-          <ConnectionNotice status={socketStatus} />
+          <OnlineAvatars boardId={boardId} presence={realtime.presence} />
+          <ConnectionNotice status={realtime.status} />
         </div>
         <CalendarHeader today={today} calendarError={calendarError} />
         <div className="app-header__actions">

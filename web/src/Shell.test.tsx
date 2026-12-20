@@ -168,7 +168,7 @@ describe('Shell: logado', () => {
     const { queryClient } = renderWithProviders(<Shell clock={clock} />, { api, boardId: null, connect: server.connect });
     await screen.findByRole('button', { name: /Tarefa do grupo/ });
     act(() => server.last().open());
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: true }]);
 
     const groupReads = () => api.calls.filter((c) => c.method === 'listTasks' && c.args[0] === 9).length;
     const readsBefore = groupReads();
@@ -183,7 +183,7 @@ describe('Shell: logado', () => {
     await waitFor(() => expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull());
     // A conexão nova é a do quadro pessoal.
     act(() => server.last().open());
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: true }]);
   });
 
   it('Sair volta para o login, zera o cache e esquece o quadro', async () => {

@@ -1,10 +1,18 @@
 import { connect as netConnect } from 'node:net';
 import { performance } from 'node:perf_hooks';
-import type { MeResponse, Task } from '@quadro/shared';
+import { WS_MAX_CLIENT_MESSAGE_BYTES, type MeResponse, type PresenceUser, type Task } from '@quadro/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestApp, type CreateTestAppOptions, type TestApp, type TestClient } from '../../test/helpers/testApp';
 import { listen, openSocket, rawExchange, upgradeRequest, upgradeStatus, type TestSocket } from '../../test/helpers/wsClient';
-import { CLOSE_TIMEOUT_MS } from './wsServer';
+import { DEFAULT_PRESENCE_FLUSH_MS } from './presence';
+import {
+  CLOSE_TIMEOUT_MS,
+  DEFAULT_PRESENCE_PER_SECOND,
+  DEFAULT_PRESENCE_PER_USER_PER_SECOND,
+  DEFAULT_SUBS_PER_MINUTE,
+  DEFAULT_TASK_CHECKS_PER_MINUTE,
+  TASK_CHECK_CACHE_SIZE,
+} from './wsServer';
 
 /** O app do teste em andamento (o afterEach fecha, salvo se o teste já fechou). */
 let current: TestApp | null = null;
@@ -208,7 +216,9 @@ describe('assinatura e eventos', () => {
     expect(await socket.sub(t.boardId)).toEqual({ t: 'ready', boardId: t.boardId, version });
     await t.request('POST', `/api/boards/${t.boardId}/tasks`, { title: 'Texto' });
     expect(await socket.next()).toMatchObject({ t: 'task.created' });
-    expect(binary).toEqual([false, false]);
+    // O `ready`, a foto do online (Fase 3b.1) e o evento: todos em frame de texto.
+    expect(binary).toEqual([false, false, false]);
+    expect(socket.presence).toEqual([{ t: 'online', boardId: t.boardId, userIds: [t.userId] }]);
     expect(socket.invalid).toEqual([]);
   });
 
@@ -431,12 +441,27 @@ describe('revogação e members.changed', () => {
 });
 
 describe('mensagens do cliente', () => {
-  it('mensagem acima de 1 KiB fecha com 1009, e o servidor continua de pé', async () => {
+  it('mensagem acima do limite (WS_MAX_CLIENT_MESSAGE_BYTES) fecha com 1009, e o servidor continua de pé', async () => {
     const { t, port } = await start();
     const socket = await open(port, t.cookie);
     socket.send(JSON.stringify({ t: 'sub', boardId: 1, pad: 'x'.repeat(2048) }));
     expect(await socket.closed).toBe(1009);
     expect((await t.request('GET', '/api/health')).statusCode).toBe(200);
+  });
+
+  it('o limite é de 256 bytes: um sub válido com espaços passa no limite e cai 1 byte depois', async () => {
+    expect(WS_MAX_CLIENT_MESSAGE_BYTES).toBe(256);
+    const { t, port } = await start();
+    const sub = JSON.stringify({ t: 'sub', boardId: t.boardId });
+    // O JSON.parse aceita espaço no fim: sem o limite, as duas seriam válidas.
+    const atLimit = await open(port, t.cookie);
+    atLimit.send(sub.padEnd(WS_MAX_CLIENT_MESSAGE_BYTES, ' '));
+    expect(await atLimit.next()).toMatchObject({ t: 'ready', boardId: t.boardId });
+    await atLimit.close();
+
+    const overLimit = await open(port, t.cookie);
+    overLimit.send(sub.padEnd(WS_MAX_CLIENT_MESSAGE_BYTES + 1, ' '));
+    expect(await overLimit.closed).toBe(1009);
   });
 
   it('JSON inválido, campo a mais, tipo desconhecido e binário fecham com 4400', async () => {
@@ -454,7 +479,7 @@ describe('mensagens do cliente', () => {
   });
 
   it('acima do limite de mensagens por minuto fecha com 4008', async () => {
-    const { t, port } = await start({ realtime: { messagesPerMinute: 3 } });
+    const { t, port } = await start({ realtime: { subsPerMinute: 3 } });
     const socket = await open(port, t.cookie);
     for (let i = 0; i < 3; i++) await socket.sub(t.boardId);
     socket.send(JSON.stringify({ t: 'sub', boardId: t.boardId }));
@@ -679,5 +704,383 @@ describe('opções do ws que os tipos não conferem (O4 da revisão do código)'
     expect(CLOSE_TIMEOUT_MS).toBe(5000);
     // Com `autoPong: false`, o `ws` nem cria o campo (só o liga quando é true).
     expect(socket._autoPong).toBeFalsy();
+  });
+});
+
+describe('presença (Fase 3b.1)', () => {
+  const cursorMsg = (day: number, slot: number, fx = 0.5, fy = 0.5) => JSON.stringify({ t: 'cursor', at: { day, slot, fx, fy } });
+  const dragMsg = (taskId: number, over: { day: number; slot: number } | null = null) =>
+    JSON.stringify({ t: 'drag', drag: { taskId, over } });
+  const dragEnd = JSON.stringify({ t: 'drag', drag: null });
+
+  /** O último estado da pessoa que o socket viu (pelos `presence`, inclusive a foto). */
+  function stateOf(socket: TestSocket, userId: number): PresenceUser | undefined {
+    for (let i = socket.presence.length - 1; i >= 0; i--) {
+      const event = socket.presence[i];
+      const user = event?.t === 'presence' ? event.users.find((u) => u.userId === userId) : undefined;
+      if (user) return user;
+    }
+    return undefined;
+  }
+
+  const onlineOf = (socket: TestSocket) => socket.presence.filter((e) => e.t === 'online').at(-1);
+  const presenceFrames = (socket: TestSocket) => socket.presence.filter((e) => e.t === 'presence');
+
+  /** Manda o pendente até a condição valer (o servidor processa as mensagens de forma assíncrona). */
+  async function seen(t: TestApp, check: () => boolean): Promise<void> {
+    await eventually(() => {
+      t.app.realtime.flushPresence();
+      return check();
+    });
+  }
+
+  /**
+   * Prova que o servidor já processou tudo o que `from` mandou: um cursor de
+   * marca, que o observador vê depois (as mensagens de um socket são processadas em ordem).
+   */
+  async function marker(t: TestApp, from: TestSocket, observer: TestSocket, userId: number, slot: number): Promise<void> {
+    from.send(cursorMsg(6, slot, 0.01, 0.01));
+    await seen(t, () => stateOf(observer, userId)?.cursor?.slot === slot && stateOf(observer, userId)?.cursor?.day === 6);
+  }
+
+  /** O admin e a Bia num grupo, os dois com o quadro aberto no desktop. */
+  async function room(options: CreateTestAppOptions = {}) {
+    const { t, port } = await start(options);
+    const bia = await t.signIn('bia@example.com');
+    const group = await groupWith(t, bia);
+    const mine = await open(port, t.cookie);
+    await mine.sub(group, true);
+    const hers = await open(port, bia.cookie);
+    await hers.sub(group, true);
+    t.app.realtime.flushPresence();
+    // As duas já sabem uma da outra (a foto e o online do envio chegam depois do `ready`).
+    await eventually(() => onlineOf(mine)?.userIds.length === 2 && onlineOf(hers)?.userIds.length === 2);
+    return { t, port, bia, group, mine, hers };
+  }
+
+  async function task(t: TestApp | TestClient, boardId: number, title: string): Promise<number> {
+    const response = await t.request('POST', `/api/boards/${boardId}/tasks`, { title });
+    expect(response.statusCode).toBe(201);
+    return (response.json() as Task).id;
+  }
+
+  it('os orçamentos e o intervalo padrão são os do plano', () => {
+    expect({
+      subs: DEFAULT_SUBS_PER_MINUTE,
+      presence: DEFAULT_PRESENCE_PER_SECOND,
+      perUser: DEFAULT_PRESENCE_PER_USER_PER_SECOND,
+      taskChecks: DEFAULT_TASK_CHECKS_PER_MINUTE,
+      cache: TASK_CHECK_CACHE_SIZE,
+      flushMs: DEFAULT_PRESENCE_FLUSH_MS,
+    }).toEqual({ subs: 30, presence: 40, perUser: 60, taskChecks: 60, cache: 32, flushMs: 50 });
+  });
+
+  it('o online chega como foto ao assinar e a quem já estava; o celular recebe o online e nunca o presence', async () => {
+    const { t, port, bia, group, mine, hers } = await room();
+    expect(mine.presence[0]).toEqual({ t: 'online', boardId: group, userIds: [t.userId] });
+    expect(onlineOf(hers)).toEqual({ t: 'online', boardId: group, userIds: [t.userId, bia.userId] });
+    expect(onlineOf(mine)).toEqual({ t: 'online', boardId: group, userIds: [t.userId, bia.userId] });
+
+    mine.send(cursorMsg(2, 3));
+    await seen(t, () => stateOf(hers, t.userId)?.cursor?.slot === 3);
+    // Quem chega depois recebe a foto: o online e o ponteiro atual.
+    const late = await open(port, bia.cookie);
+    await late.sub(group, true);
+    // A foto vai logo depois do `ready`, mas pode chegar numa leitura seguinte.
+    await eventually(() => late.presence.length === 2);
+    expect(late.presence).toEqual([
+      { t: 'online', boardId: group, userIds: [t.userId, bia.userId] },
+      { t: 'presence', boardId: group, users: [{ userId: t.userId, cursor: { day: 2, slot: 3, fx: 0.5, fy: 0.5 }, drag: null }] },
+    ]);
+    // O celular (sem cursores): só o online.
+    const phone = await open(port, bia.cookie);
+    await phone.sub(group, false);
+    mine.send(cursorMsg(2, 4));
+    await seen(t, () => stateOf(late, t.userId)?.cursor?.slot === 4);
+    await quiet();
+    expect(phone.presence.map((e) => e.t)).toEqual(['online']);
+    expect(phone.invalid).toEqual([]);
+  });
+
+  it('10 cursores viram 1 frame com o último valor, com o userId da sessão', async () => {
+    const { t, group, mine, hers } = await room();
+    const before = presenceFrames(hers).length;
+    for (let slot = 0; slot < 10; slot++) mine.send(cursorMsg(1, slot, 0.25, 0.75));
+    // O sub seguinte só responde depois das 10 mensagens: todas já estão no estado.
+    await mine.sub(group, true);
+    t.app.realtime.flushPresence();
+    await eventually(() => presenceFrames(hers).length === before + 1);
+    expect(presenceFrames(hers).at(-1)).toEqual({
+      t: 'presence',
+      boardId: group,
+      users: [{ userId: t.userId, cursor: { day: 1, slot: 9, fx: 0.25, fy: 0.75 }, drag: null }],
+    });
+    await quiet();
+    t.app.realtime.flushPresence();
+    expect(presenceFrames(hers)).toHaveLength(before + 1);
+  });
+
+  it('identidade vinda do cliente, posição inválida, dia ou horário fora da grade e presença sem sub fecham com 4400', async () => {
+    const { t, port, group } = await room();
+    const bad = [
+      JSON.stringify({ t: 'cursor', at: { day: 0, slot: 0, fx: 0, fy: 0 }, userId: 99 }),
+      JSON.stringify({ t: 'cursor', at: { day: 0, slot: 0, fx: 0, fy: 0, name: 'Outra' } }),
+      JSON.stringify({ t: 'drag', drag: { taskId: 1, over: null, userId: 99 } }),
+      '{"t":"cursor","at":{"day":0,"slot":0,"fx":1e999,"fy":0}}',
+      cursorMsg(0, 0, 2, 0),
+      cursorMsg(7, 0),
+      cursorMsg(0, 34),
+    ];
+    for (const payload of bad) {
+      const socket = await open(port, t.cookie);
+      await socket.sub(group, true);
+      socket.send(payload);
+      expect(await socket.closed, payload).toBe(4400);
+    }
+    for (const payload of [cursorMsg(0, 0), dragMsg(1), dragEnd]) {
+      const socket = await open(port, t.cookie);
+      socket.send(payload);
+      expect(await socket.closed, payload).toBe(4400);
+    }
+  });
+
+  it('o drag só passa com tarefa do quadro assinado, e o fim do arraste passa sempre', async () => {
+    const { t, bia, group, mine, hers } = await room();
+    const ok = await task(t, group, 'Do grupo');
+    const mineElsewhere = await task(t, t.boardId, 'Do meu pessoal');
+    const hersElsewhere = await task(bia, bia.boardId, 'Do pessoal dela');
+
+    mine.send(dragMsg(mineElsewhere, { day: 0, slot: 0 }));
+    mine.send(dragMsg(hersElsewhere, { day: 0, slot: 0 }));
+    mine.send(dragMsg(999_999, { day: 0, slot: 0 }));
+    await marker(t, mine, hers, t.userId, 1);
+    expect(stateOf(hers, t.userId)?.drag).toBeNull();
+
+    mine.send(dragMsg(ok, { day: 5, slot: 2 }));
+    await seen(t, () => stateOf(hers, t.userId)?.drag?.taskId === ok);
+    expect(stateOf(hers, t.userId)?.drag).toEqual({ taskId: ok, over: { day: 5, slot: 2 } });
+    mine.send(dragEnd);
+    await seen(t, () => stateOf(hers, t.userId)?.drag === null);
+    expect(mine.ws.readyState).toBe(mine.ws.OPEN);
+  });
+
+  it('as respostas da validação são do quadro assinado: depois de outro sub, a mesma tarefa é consultada de novo (R3)', async () => {
+    const { t, port, bia, group } = await room();
+    const other = await groupWith(t, bia, 'Outra equipe');
+    const x = await task(t, group, 'X');
+    const watcher = await open(port, bia.cookie);
+    await watcher.sub(other, true);
+    const mine = await open(port, t.cookie);
+    await mine.sub(group, true);
+    mine.send(dragMsg(x, { day: 1, slot: 1 }));
+    await mine.sub(other, true);
+    mine.send(dragMsg(x, { day: 1, slot: 1 }));
+    await marker(t, mine, watcher, t.userId, 2);
+    expect(stateOf(watcher, t.userId)?.drag).toBeNull();
+  });
+
+  it('a validação guarda as respostas: alternar entre duas tarefas não gasta o orçamento de consultas', async () => {
+    const { t, group, mine, hers } = await room({ realtime: { taskChecksPerMinute: 2 } });
+    const x = await task(t, group, 'X');
+    const y = await task(t, group, 'Y');
+    const z = await task(t, group, 'Z');
+    for (let i = 0; i < 10; i++) mine.send(dragMsg(i % 2 === 0 ? x : y, { day: 0, slot: i }));
+    await seen(t, () => stateOf(hers, t.userId)?.drag?.over?.slot === 9);
+    expect(stateOf(hers, t.userId)?.drag?.taskId).toBe(y);
+    // A terceira tarefa passaria do orçamento: não é repassada, e o socket continua.
+    mine.send(dragMsg(z, { day: 0, slot: 20 }));
+    await marker(t, mine, hers, t.userId, 3);
+    expect(stateOf(hers, t.userId)?.drag).toEqual({ taskId: y, over: { day: 0, slot: 9 } });
+    expect(mine.ws.readyState).toBe(mine.ws.OPEN);
+  });
+
+  it('o cache guarda as 32 respostas mais recentes: a 33ª tarefa tira a mais antiga', async () => {
+    const { t, group, mine, hers } = await room({ realtime: { taskChecksPerMinute: TASK_CHECK_CACHE_SIZE + 1 } });
+    const ids: number[] = [];
+    for (let i = 0; i <= TASK_CHECK_CACHE_SIZE; i++) ids.push(await task(t, group, `T${i}`));
+    for (const [i, id] of ids.entries()) mine.send(dragMsg(id, { day: 0, slot: i % 34 }));
+    await seen(t, () => stateOf(hers, t.userId)?.drag?.taskId === ids.at(-1));
+    // A segunda ainda está no cache: passa sem consulta.
+    mine.send(dragMsg(ids[1] as number, { day: 1, slot: 1 }));
+    await seen(t, () => stateOf(hers, t.userId)?.drag?.taskId === ids[1]);
+    // A primeira saiu do cache e o orçamento de consultas acabou: não passa.
+    mine.send(dragMsg(ids[0] as number, { day: 2, slot: 2 }));
+    await marker(t, mine, hers, t.userId, 5);
+    expect(stateOf(hers, t.userId)?.drag).toEqual({ taskId: ids[1], over: { day: 1, slot: 1 } });
+  });
+
+  it('ids de tarefa que não existem não fecham o socket', async () => {
+    const { t, mine, hers } = await room();
+    for (let i = 0; i < 30; i++) mine.send(dragMsg(1_000_000 + i));
+    await marker(t, mine, hers, t.userId, 4);
+    expect(stateOf(hers, t.userId)?.drag).toBeNull();
+    expect(mine.ws.readyState).toBe(mine.ws.OPEN);
+  });
+
+  it('acima de 40 mensagens de presença por segundo, o socket fecha com 4008; no segundo seguinte, volta a valer', async () => {
+    let time = Date.parse('2026-11-13T12:00:00.000Z');
+    const { t, port, group } = await room({ now: () => new Date(time) });
+    const fast = await open(port, t.cookie);
+    await fast.sub(group, true);
+    for (let i = 0; i < 40; i++) fast.send(cursorMsg(0, i % 34));
+    await fast.sub(group, true);
+    time += 1000;
+    for (let i = 0; i < 40; i++) fast.send(cursorMsg(1, i % 34));
+    await fast.sub(group, true);
+    fast.send(cursorMsg(2, 0));
+    expect(await fast.closed).toBe(4008);
+  });
+
+  it('o relógio que volta (ajuste do NTP) reinicia a janela, sem esgotar o orçamento (O4)', async () => {
+    let time = Date.parse('2026-11-13T12:00:00.000Z');
+    const { t, port, group } = await room({ now: () => new Date(time) });
+    const fast = await open(port, t.cookie);
+    await fast.sub(group, true);
+    for (let i = 0; i < 40; i++) fast.send(cursorMsg(0, i % 34));
+    await fast.sub(group, true);
+    time -= 10_000;
+    for (let i = 0; i < 40; i++) fast.send(cursorMsg(1, i % 34));
+    await fast.sub(group, true);
+    expect(fast.ws.readyState).toBe(fast.ws.OPEN);
+    // A janela nova vale normalmente: a 41ª fecha.
+    fast.send(cursorMsg(2, 0));
+    expect(await fast.closed).toBe(4008);
+  });
+
+  it('o orçamento por pessoa sai da memória quando ela fecha o último socket (O5)', async () => {
+    const { t, port, bia, group, mine, hers } = await room();
+    const second = await open(port, bia.cookie);
+    await second.sub(group, true);
+    hers.send(cursorMsg(0, 1));
+    second.send(cursorMsg(0, 2));
+    mine.send(cursorMsg(0, 3));
+    await eventually(() => t.app.realtime.presenceStats().budgets === 2);
+    await hers.close();
+    await eventually(() => t.app.realtime.hub.subscribers(group) === 2);
+    expect(t.app.realtime.presenceStats().budgets).toBe(2);
+    await second.close();
+    await eventually(() => t.app.realtime.presenceStats().budgets === 1);
+    await mine.close();
+    await eventually(() => t.app.realtime.presenceStats().budgets === 0);
+  });
+
+  it('o orçamento por pessoa soma os sockets dela: o que passa de 60 por segundo fecha com 4008 (R4)', async () => {
+    const { t, port, group } = await room();
+    const tabs = [await open(port, t.cookie), await open(port, t.cookie), await open(port, t.cookie)];
+    for (const tab of tabs) await tab.sub(group, true);
+    const [first, second, third] = tabs as [TestSocket, TestSocket, TestSocket];
+    for (let i = 0; i < 30; i++) first.send(cursorMsg(0, i));
+    await first.sub(group, true);
+    for (let i = 0; i < 30; i++) second.send(cursorMsg(1, i));
+    await second.sub(group, true);
+    third.send(cursorMsg(2, 0));
+    expect(await third.closed).toBe(4008);
+    expect(first.ws.readyState).toBe(first.ws.OPEN);
+    expect(second.ws.readyState).toBe(second.ws.OPEN);
+  });
+
+  it('duas abas contam uma vez no online; a pessoa sai quando fecha a última', async () => {
+    const { t, port, bia, group, mine, hers } = await room();
+    const second = await open(port, bia.cookie);
+    await second.sub(group, true);
+    t.app.realtime.flushPresence();
+    await quiet();
+    const before = mine.presence.length;
+    await hers.close();
+    await eventually(() => t.app.realtime.hub.subscribers(group) === 2);
+    t.app.realtime.flushPresence();
+    await quiet();
+    expect(mine.presence).toHaveLength(before);
+    await second.close();
+    await seen(t, () => onlineOf(mine)?.userIds.length === 1);
+    expect(onlineOf(mine)).toEqual({ t: 'online', boardId: group, userIds: [t.userId] });
+  });
+
+  it('a aba que cai no meio do arraste leva o arraste junto; a pessoa continua online (R2)', async () => {
+    const { t, port, bia, group, hers } = await room();
+    const x = await task(t, group, 'X');
+    const otherTab = await open(port, t.cookie);
+    await otherTab.sub(group, true);
+    otherTab.send(dragMsg(x, { day: 3, slot: 3 }));
+    await seen(t, () => stateOf(hers, t.userId)?.drag?.taskId === x);
+    otherTab.ws.terminate();
+    await seen(t, () => stateOf(hers, t.userId)?.drag === null);
+    expect(onlineOf(hers)?.userIds).toEqual([t.userId, bia.userId]);
+  });
+
+  it('removida do grupo: as duas abas dela fecham com 4003 e não recebem mais nada; o online de quem fica muda (R1)', async () => {
+    const { t, port, bia, group, mine, hers } = await room();
+    const second = await open(port, bia.cookie);
+    await second.sub(group, true);
+    t.app.realtime.flushPresence();
+    await quiet();
+    const counts = () => [hers.presence.length, second.presence.length];
+
+    expect((await t.request('DELETE', `/api/boards/${group}/members/${bia.userId}`)).statusCode).toBe(204);
+    const after = counts();
+    expect(await hers.closed).toBe(4003);
+    expect(await second.closed).toBe(4003);
+    mine.send(cursorMsg(4, 4));
+    await seen(t, () => onlineOf(mine)?.userIds.length === 1);
+    expect(onlineOf(mine)).toEqual({ t: 'online', boardId: group, userIds: [t.userId] });
+    expect(counts()).toEqual(after);
+  });
+
+  it('logout (4001) e vínculo apagado (4004) tiram a pessoa do online', async () => {
+    const { t, port, bia, group, mine } = await room();
+    expect((await bia.request('POST', '/api/auth/logout')).statusCode).toBe(204);
+    await seen(t, () => onlineOf(mine)?.userIds.length === 1);
+
+    const cris = await t.signIn('cris@example.com');
+    expect((await t.request('POST', `/api/boards/${group}/invites`, { handle: cris.handle })).statusCode).toBe(201);
+    expect((await cris.request('POST', `/api/invites/${group}/accept`)).statusCode).toBe(200);
+    const crisSocket = await open(port, cris.cookie);
+    await crisSocket.sub(group, true);
+    await seen(t, () => onlineOf(mine)?.userIds.length === 2);
+    t.temp.db.prepare('DELETE FROM board_members WHERE board_id = ? AND user_id = ?').run(group, cris.userId);
+    t.app.realtime.sweep();
+    expect(await crisSocket.closed).toBe(4004);
+    await seen(t, () => onlineOf(mine)?.userIds.length === 1);
+  });
+
+  it('10 minutos de cursor não renovam a sessão nem o último acesso (O4)', async () => {
+    let time = Date.parse('2026-11-13T12:00:00.000Z');
+    const { t, group, mine } = await room({ now: () => new Date(time) });
+    const read = () => ({
+      sessions: t.temp.db.prepare('SELECT expires_at, last_seen_at FROM sessions ORDER BY id_hash').all(),
+      users: t.temp.db.prepare('SELECT last_seen_at FROM users ORDER BY id').all(),
+    });
+    const before = read();
+    for (let minute = 0; minute < 10; minute++) {
+      time += 60_000;
+      mine.send(cursorMsg(0, minute));
+      mine.send(dragEnd);
+    }
+    await mine.sub(group, true);
+    expect(read()).toEqual(before);
+  });
+
+  it('com o timer ligado, a presença chega sem envio manual; desligar com envio pendente não trava', async () => {
+    const { t, mine, hers } = await room({ realtime: { presenceFlushMs: 20 } });
+    mine.send(cursorMsg(3, 3));
+    await eventually(() => stateOf(hers, t.userId)?.cursor?.slot === 3);
+
+    const slow = await createTestApp({ realtime: { presenceFlushMs: 60_000 } });
+    try {
+      const slowPort = await listen(slow);
+      const bia = await slow.signIn('bia@example.com');
+      const group = await groupWith(slow, bia);
+      const a = await open(slowPort, slow.cookie);
+      await a.sub(group, true);
+      const b = await open(slowPort, bia.cookie);
+      await b.sub(group, true);
+      a.send(cursorMsg(1, 1));
+      await a.sub(group, true);
+      const started = performance.now();
+      await slow.app.close();
+      expect(performance.now() - started).toBeLessThan(2000);
+    } finally {
+      slow.temp.cleanup();
+    }
   });
 });

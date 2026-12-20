@@ -32,6 +32,13 @@ export interface Connection extends ConnectionIdentity {
   readonly socket: RealtimeSocket;
   /** Quadro assinado (null até o primeiro `sub`). Só o hub muda. */
   boardId: number | null;
+  /** Pediu o ponteiro e o arraste dos outros no `sub` (o desktop). Só o hub muda. */
+  cursors: boolean;
+  /**
+   * Perdeu um `presence` porque a fila de saída estava cheia: recebe a foto da
+   * presença quando a fila esvaziar. Só o hub muda.
+   */
+  missedPresence: boolean;
   /** Respondeu ao último ping. */
   alive: boolean;
 }
@@ -170,6 +177,8 @@ export function createConnectionRegistry(overrides: Partial<ConnectionLimits> = 
             ipKey: identity.ipKey,
             socket,
             boardId: null,
+            cursors: false,
+            missedPresence: false,
             alive: true,
           };
           open.add(connection);

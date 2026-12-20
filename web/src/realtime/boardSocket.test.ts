@@ -73,7 +73,7 @@ describe('openBoardSocket', () => {
     expect(statuses).toEqual(['connecting']);
     server.last().open();
     expect(statuses).toEqual(['connecting', 'open']);
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: false }]);
 
     server.last().receive({ t: 'ready', boardId: 9, version: 3 });
     server.last().receive(created(9, 4));
@@ -103,7 +103,7 @@ describe('openBoardSocket', () => {
     expect(server.sockets).toHaveLength(3);
 
     server.last().open();
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: false }]);
     server.last().receive({ t: 'ready', boardId: 9, version: 0 });
     server.last().serverClose(1001); // o servidor reiniciou
     vi.advanceTimersByTime(1000);
@@ -208,6 +208,82 @@ describe('openBoardSocket', () => {
     fail = false;
     vi.advanceTimersByTime(1000);
     expect(server.sockets).toHaveLength(1);
+  });
+});
+
+describe('openBoardSocket: presença (Fase 3b.1)', () => {
+  const cursor = { t: 'cursor', at: { day: 1, slot: 2, fx: 0.5, fy: 0.5 } } as const;
+
+  it('o sub leva o pedido de cursores', () => {
+    const { server } = setup({ cursors: true });
+    server.last().open();
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: true }]);
+  });
+
+  it('send só manda depois do ready da conexão atual; antes, descarta sem fila', () => {
+    const { server, socket } = setup({ cursors: true });
+    expect(socket.send(cursor)).toBe(false);
+    server.last().open();
+    expect(socket.send(cursor)).toBe(false);
+    // O ready de outro quadro não conta (é descartado antes).
+    server.last().receive({ t: 'ready', boardId: 8, version: 0 });
+    expect(socket.send(cursor)).toBe(false);
+    server.last().receive({ t: 'ready', boardId: 9, version: 0 });
+    expect(socket.send(cursor)).toBe(true);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: true }, cursor]);
+  });
+
+  it('depois de cair, send volta a descartar até o ready da conexão nova', () => {
+    const { server, socket } = setup();
+    server.last().open();
+    server.last().receive({ t: 'ready', boardId: 9, version: 0 });
+    const first = server.last();
+    first.serverClose(1006);
+    expect(socket.send(cursor)).toBe(false);
+    vi.advanceTimersByTime(1000);
+    server.last().open();
+    expect(socket.send(cursor)).toBe(false);
+    // Um ready atrasado da conexão antiga não libera a nova.
+    first.receive({ t: 'ready', boardId: 9, version: 0 });
+    expect(socket.send(cursor)).toBe(false);
+    server.last().receive({ t: 'ready', boardId: 9, version: 0 });
+    expect(socket.send(cursor)).toBe(true);
+    expect(first.messages()).toEqual([{ t: 'sub', boardId: 9, cursors: false }]);
+  });
+
+  it('depois de close, send descarta; um transporte que lança no envio devolve false', () => {
+    const { server, socket } = setup();
+    server.last().open();
+    server.last().receive({ t: 'ready', boardId: 9, version: 0 });
+    const live = server.last();
+    live.send = () => {
+      throw new Error('fechando');
+    };
+    expect(socket.send(cursor)).toBe(false);
+    socket.close();
+    expect(socket.send(cursor)).toBe(false);
+  });
+
+  it('setCursors manda um sub novo só se mudou e a conexão está aberta; a reconexão leva o valor novo', () => {
+    const { server, socket } = setup({ cursors: true });
+    socket.setCursors(false);
+    expect(server.last().sent).toEqual([]);
+    server.last().open();
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: false }]);
+    socket.setCursors(false);
+    socket.setCursors(true);
+    expect(server.last().messages()).toEqual([
+      { t: 'sub', boardId: 9, cursors: false },
+      { t: 'sub', boardId: 9, cursors: true },
+    ]);
+    server.last().serverClose(1006);
+    socket.setCursors(false);
+    vi.advanceTimersByTime(1000);
+    server.last().open();
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9, cursors: false }]);
+    socket.close();
+    socket.setCursors(true);
+    expect(server.last().messages()).toHaveLength(1);
   });
 });
 

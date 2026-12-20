@@ -31,7 +31,8 @@ export function BoardCell({ day, slot, label, start, covered = false, isToday, o
   if (covered) classes.push('is-covered');
 
   return (
-    <td ref={setNodeRef} className={classes.join(' ')} aria-label={label}>
+    // `data-day` e `data-slot`: a presença acha a célula do ponteiro e do fantasma por eles.
+    <td ref={setNodeRef} className={classes.join(' ')} aria-label={label} data-day={day} data-slot={slot}>
       {start ? (
         <TaskCard
           task={start.task}

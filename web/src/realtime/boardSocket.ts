@@ -1,4 +1,4 @@
-import { WS_CLOSE, WS_PATH, parseServerEvent, type ServerEvent } from '@quadro/shared';
+import { WS_CLOSE, WS_PATH, parseServerEvent, type PresenceMessage, type ServerEvent } from '@quadro/shared';
 
 /**
  * A conexão de tempo real de um quadro (Fase 3a), sem React.
@@ -7,6 +7,10 @@ import { WS_CLOSE, WS_PATH, parseServerEvent, type ServerEvent } from '@quadro/s
  * Ao abrir, assina o quadro (`sub`); ao cair, tenta de novo com espera
  * crescente (1 s a 30 s, com variação aleatória). Os eventos são validados
  * pelo schema do shared, e o que não for do quadro assinado é descartado.
+ *
+ * Presença (Fase 3b.1): o `sub` leva `cursors` (o desktop pede o ponteiro e o
+ * arraste dos outros), e `send` manda o ponteiro e o arraste, só depois do
+ * `ready` da conexão atual. Fora disso, descarta, sem fila.
  */
 
 /** O que a conexão recebe do transporte. */
@@ -73,6 +77,8 @@ export interface BoardSocketOptions {
   onBoardLost?(code: typeof WS_CLOSE.REMOVED | typeof WS_CLOSE.NO_ACCESS): void;
   /** Sem rede, nem tenta: espera o `reconnectNow` do evento `online`. */
   isOnline?(): boolean;
+  /** Pede o ponteiro e o arraste dos outros no `sub` (o desktop). Padrão: false. */
+  cursors?: boolean;
   random?(): number;
 }
 
@@ -81,6 +87,13 @@ export interface BoardSocket {
   reconnectNow(): void;
   /** Encerra de vez. */
   close(): void;
+  /**
+   * Manda uma mensagem de presença. Só com a conexão aberta e depois do `ready`
+   * dela; fora disso, descarta (sem fila) e devolve false.
+   */
+  send(message: PresenceMessage): boolean;
+  /** O layout mudou entre desktop e celular: um `sub` novo com o pedido de cursores, se a conexão estiver aberta. */
+  setCursors(cursors: boolean): void;
 }
 
 const NORMAL_CLOSURE = 1000;
@@ -93,6 +106,14 @@ export function openBoardSocket(options: BoardSocketOptions): BoardSocket {
   let stopped = false;
   // Cada tentativa tem um número: o que chegar de uma conexão antiga é ignorado.
   let generation = 0;
+  // A tentativa que abriu e a que recebeu o `ready` (0 = nenhuma).
+  let openedIn = 0;
+  let readyIn = 0;
+  let cursors = options.cursors ?? false;
+
+  function subscribeMessage(): string {
+    return JSON.stringify({ t: 'sub', boardId: options.boardId, cursors });
+  }
 
   function setStatus(status: BoardSocketStatus): void {
     options.onStatus?.(status);
@@ -141,8 +162,9 @@ export function openBoardSocket(options: BoardSocketOptions): BoardSocket {
       connection = options.connect(options.url, {
         onOpen() {
           if (!current()) return;
+          openedIn = mine;
           setStatus('open');
-          connection?.send(JSON.stringify({ t: 'sub', boardId: options.boardId }));
+          connection?.send(subscribeMessage());
         },
         onMessage(text) {
           if (!current()) return;
@@ -153,7 +175,10 @@ export function openBoardSocket(options: BoardSocketOptions): BoardSocket {
           if ('task' in event && event.task.boardId !== options.boardId) return;
           // A espera só volta ao começo quando a assinatura foi aceita: abrir e
           // fechar logo em seguida (4008, 4400) continua esperando cada vez mais.
-          if (event.t === 'ready') attempt = 0;
+          if (event.t === 'ready') {
+            attempt = 0;
+            readyIn = mine;
+          }
           options.onEvent(event);
         },
         onClose(code) {
@@ -186,6 +211,26 @@ export function openBoardSocket(options: BoardSocketOptions): BoardSocket {
         open?.close(NORMAL_CLOSURE);
       } catch {
         // Já estava fechada.
+      }
+    },
+    send(message) {
+      if (stopped || !connection || readyIn !== generation) return false;
+      try {
+        connection.send(JSON.stringify(message));
+        return true;
+      } catch {
+        // Fechando: a presença não tem fila.
+        return false;
+      }
+    },
+    setCursors(value) {
+      if (value === cursors) return;
+      cursors = value;
+      if (stopped || !connection || openedIn !== generation) return;
+      try {
+        connection.send(subscribeMessage());
+      } catch {
+        // Fechando: o próximo `sub` (na reconexão) já leva o valor novo.
       }
     },
   };

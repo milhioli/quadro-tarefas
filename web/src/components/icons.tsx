@@ -20,6 +20,27 @@ function StrokeIcon({ d }: { d: string }) {
   );
 }
 
+/**
+ * A seta do ponteiro de outra pessoa no quadro (presença). Preenchida com a cor
+ * da pessoa (`currentColor`, por classe) e contornada de branco, para aparecer
+ * sobre qualquer cartão.
+ */
+export function PointerIcon() {
+  return (
+    <svg
+      className="icon pointer-icon"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      stroke="#ffffff"
+      strokeWidth={1.5}
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 3l14 7-6 1.8L10.5 19z" />
+    </svg>
+  );
+}
+
 /** Três traços: abre o menu lateral. */
 export function MenuIcon() {
   return <StrokeIcon d="M4 6h16M4 12h16M4 18h16" />;

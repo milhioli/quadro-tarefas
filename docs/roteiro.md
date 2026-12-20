@@ -442,7 +442,7 @@
 >     - Push feito depois dessas duas aprovações.
 >   - **Próximo passo:**
 >     - passo 13 da 3a: o usuário faz o backup, o worktree de casa é atualizado e o usuário faz o teste humano do `docs/casa.md`;
->     - em paralelo, a pedido do usuário, começa o plano da 3b (`docs/fase-3b.md`), com a revisão do `cybersecurity-reviewer`.
+>     - em paralelo, a pedido do usuário, começa a 3b, dividida em sub-fases (ver o item "Fase 3b dividida", mais abaixo).
 > - **Fase 3b ampliada (20/12/2026), a pedido do usuário.** Só o roteiro mudou, sem código.
 >   - **Pedido:**
 >     - adicionar e remover faixas de horário. Hoje a grade é fixa, de 05:00 a 22:00, e a grade configurável estava em "Depois (só se pedido)";
@@ -471,6 +471,63 @@
 >     - os olhos abertos ficam só na memória, como o menu e o deck, e recarregar a página fecha todos;
 >     - o olho é só do desktop. No celular, nem o botão nem os fantasmas.
 >   - **Próximo passo:** não muda. A 3a termina primeiro (a validação das correções do passo 11 e o passo 12), e o plano da 3b (`docs/fase-3b.md`) já nasce com esses itens.
+> - **Fase 3b dividida e plano da 3b.1 aprovado (20/12/2026).** O nome `docs/fase-3b.md`, citado no item anterior, não vai existir: cada sub-fase tem o próprio arquivo.
+>   - **Divisão (decisão do usuário):** uma sub-fase por bloco, cada uma com plano, revisão de segurança, validação e commit próprios:
+>     1. **3b.1, presença:** quem está online, o cursor e o fantasma do arraste. O plano é o `docs/fase-3b1-presenca.md`;
+>     2. **3b.2, grade de horários:** encolher a grade por cima de uma tarefa **manda a tarefa ao deck**, como o "Resetar quadro". Isso muda a escolha do agente acima, que era recusar com 409;
+>     3. **3b.3, gestos:** replicar puxando a borda, que **continua desejado** além do "Repetir também em" do modal (`7ba0465`), e a troca de dia pelo gesto no celular;
+>     4. **3b.4, fantasmas de outros quadros** (o olho).
+>
+>     A semana de 7 dias já entrou no `7ba0465`, então sai da 3b.
+>   - **Decisões do usuário para a 3b.1:**
+>     - quem está online aparece em bolinhas no cabeçalho, só com as outras pessoas, também no celular;
+>     - o rótulo é o nome de exibição, e não o handle que o roteiro previa;
+>     - no celular, só as bolinhas, sem cursor nem fantasma.
+>   - **Revisão de segurança do plano:** o `cybersecurity-reviewer` deu "aprovado com ressalvas": 1 bloqueante, 8 recomendados, 6 opcionais e 6 contradições. Todos foram incorporados, salvo a opção "não mostrar meu ponteiro", que não foi pedida. A tabela no fim do plano mostra onde cada um entrou.
+>     - **Bloqueante:** os orçamentos do rascunho derrubavam quem arrasta rápido, e a reconexão em laço gastava o limite de upgrades. Agora o cliente tem um emissor único (uma mensagem a cada 66 ms), e os orçamentos são separados.
+>   - **O usuário aprovou o plano (20/12).**
+>   - **Passo 1 feito (20/12): o protocolo no `shared`.**
+>     - `shared/src/events.ts`: o `sub` com `cursors`, `cursor` e `drag` do cliente, `online` e `presence` do servidor, o limite de 256 bytes e o `roundFraction`.
+>     - O web já ignora a presença no cache das tarefas (`BoardSyncEvent` sem `online` nem `presence`).
+>     - Até o passo 2, o servidor fecha `cursor` e `drag` com 4400, como antes.
+>     - **Validação:** o 1º `test-runner` reprovou no typecheck, com um `Buffer` no teste do `shared` e o `boardSync.ts` do web, cujo tipo passou a incluir os eventos sem versão. Depois da correção, o 2º aprovou: 1565 testes em 125 arquivos e typecheck limpo.
+>   - **Passo 2 feito (20/12): a presença no servidor.**
+>     - `server/src/realtime/presence.ts`: o estado por quadro e por pessoa, com quem escreveu cada campo (R2). Junta tudo num frame a cada 50 ms, só manda o `online` quando o conjunto de pessoas muda (R1), manda a foto a quem entra e reenvia a foto a quem perdeu um frame com a fila cheia (O1).
+>     - O hub ganhou o pedido de cursores, os avisos de entrada e saída, e o `publish` só para quem desenha os cursores, que pode ser pulado.
+>     - `wsServer.ts`: o despacho por tipo, os orçamentos (`sub` 30/min; presença 40/s por socket e 60/s por pessoa) e a validação do `drag` contra o quadro assinado, com cache de 32 por socket e até 60 consultas/min. A opção `messagesPerMinute` mudou de nome para `subsPerMinute`.
+>     - Um acréscimo ao plano: quem perde um `presence` com a fila acima de 64 KiB recebe a foto quando a fila esvazia. Sem isso, um `drag: null` perdido deixaria um fantasma na tela.
+>     - Nos testes, o `wsClient` separa a presença em `socket.presence`, e os testes da 3a seguem contando só os eventos do quadro.
+>     - **Validação:** o 1º `test-runner` reprovou um teste da 3a que contava os frames crus e não esperava o `online` da foto. Corrigida a expectativa, o 2º aprovou: 1610 testes, e os dois arquivos do tempo real passaram 3 vezes seguidas, sem falha intermitente.
+>   - **Passo 3 feito (20/12): a presença no cliente, sem tela.**
+>     - `web/src/realtime/presence.ts`: o store da presença (sem a própria pessoa, ignora quem não está no `online`) e o emissor único: uma mensagem a cada 66 ms, os finais na hora, nada sem outra pessoa no quadro e nenhum ponteiro durante o próprio arraste (B1).
+>     - `boardSocket`: o `sub` leva `cursors`, o `send` só manda depois do `ready` da conexão atual, e há o `setCursors`.
+>     - `useBoardSocket`: devolve `{status, presence, emitter}`, manda a presença para o store e zera tudo com a conexão fora do ar (R8). Virar celular manda um `sub` novo e apaga o ponteiro e o arraste.
+>     - **Validação:** o 1º `test-runner` reprovou no typecheck, com um `rerender` antigo sem a chave nova. Depois da correção, o 2º aprovou: 1635 testes.
+>   - **Passo 4 feito (20/12): a tela da presença.**
+    - `OnlineAvatars`: as bolinhas no cabeçalho, no desktop e no celular. Cada uma tem a inicial do nome de exibição, a cor tirada do número do handle (`person-color--0` a `--7`) e o nome com o handle no `title`. A lista se chama "Também neste quadro: …".
+    - `PresenceLayer`, só no desktop: uma camada `aria-hidden` dentro de `.board__scroll` com o ponteiro das outras pessoas (seta e nome) e o fantasma da tarefa que cada uma arrasta, na célula de destino e cortado no fim da grade. Ela também manda o próprio ponteiro (`at: null` ao sair do quadro, com a aba oculta e ao desmontar).
+    - Uma diferença do plano: a posição vem da diferença entre os `getBoundingClientRect` da célula e da camada, e não do `offsetLeft`/`offsetTop`, que dependem de qual ancestral está posicionado.
+    - O nome vem da lista de membros (`usePeople`). Ela só é buscada com alguém online, e um id que não está nela faz uma busca nova, uma vez por id.
+    - O `App` manda o arraste pelo emissor (início, `onDragOver`, fim e cancelamento). A `<td>` ganhou `data-day` e `data-slot`.
+    - `/privacidade`: a presença em "O que coletamos", "Para que usamos" e "Quem vê" (que os membros podem notar a que horas a pessoa abre o quadro), e a linha nova nos prazos ("Só enquanto o quadro está aberto, na memória do servidor. Não é gravada."). A data da versão é 20/12/2026.
+    - **Validação:** o 1º `test-runner` reprovou por dois problemas nos testes: o tipo do emissor falso e um teste do `usePeople` que trocava a lista depois da busca que deveria trazê-la. Depois da correção, o 2º aprovou: 1660 testes em 130 arquivos, e os testes do tempo real, do `App` e do `Shell` passaram 4 vezes seguidas, sem aviso de `act()`.
+  - **Passo 5 feito (20/12): o E2E da presença.**
+    - `e2e/presenca.spec.ts`, com duas pessoas em navegadores separados:
+      - as bolinhas (nome acessível e `title` com o handle), o ponteiro com o nome na mesma célula do outro lado, o ponteiro que some ao sair do quadro e a bolinha que some quando a outra pessoa fecha a página. Essa jornada também roda no `producao`, sob a CSP estrita;
+      - o fantasma do arraste na célula de destino, com a altura das duas faixas, e que some quando a tarefa chega ao soltar;
+      - a pessoa removida do grupo fica sem bolinha e sem ponteiro de quem ficou (R8).
+    - `e2e/mobile.spec.ts`: no celular, só as bolinhas. O celular só manda `sub` com `cursors: false`, não recebe `presence` e não desenha a camada, mesmo com a outra pessoa mexendo o ponteiro no computador.
+    - **Validação:** o `e2e-validator` aprovou: o `tsc` do e2e sem erro, a suíte inteira com 45 de 45 (27 no desktop, 6 no mobile e 12 no producao) e o `--repeat-each=2` dos dois arquivos com 20 de 20, sem erro de console.
+  - **Passo 6 feito (20/12): a revisão do código e a carga.**
+    - **Revisão:** o `cybersecurity-reviewer` deu "aprovado com ressalvas", sem bloqueantes. O recomendado R1: um tablet ou um celular deitado ganhavam o layout do quadro pela largura e mandavam o ponteiro e o arraste pelo toque, o que contrariava a decisão "no celular, só as bolinhas" e a `/privacidade`. Agora os cursores só ligam com mouse (`FINE_POINTER_QUERY`), e o toque nunca é transmitido. Os 8 opcionais também entraram. A lista completa está em `docs/fase-3b1-presenca.md`, "Revisão do código pronto".
+    - A segunda leitura do revisor, só para confirmar as correções, foi interrompida a pedido do usuário, para economizar. Cada correção tem teste próprio.
+    - **Carga** (script descartável, cliente e servidor no mesmo processo):
+      - 500 sockets em 10 grupos, com o ponteiro a 10 Hz por 60 s: latência do ponteiro com p99 de 66 a 73 ms, até 20 frames por segundo por socket, `PATCH` com p50 de 3 ms, nenhum socket fechado e o estado interno de volta a 0;
+      - uma conta com 50 sockets a 40/s: todos fecharam com 4008 em menos de 100 ms, e quem olhava continuou conectado;
+      - 1 socket a 100/s: fechou com 4008 na 41ª mensagem.
+    - **Validação das correções:** o `test-runner` aprovou com 1677 testes em 130 arquivos, estáveis em 3 rodadas. O `e2e-validator` aprovou com 47 de 47 (27 no desktop, 7 no mobile e 13 no producao) e com 24 de 24 no `--repeat-each=2`. Isso inclui a jornada nova do celular deitado e o fantasma no `producao`.
+  - **Passo 7 feito (20/12): a documentação.** Atualizados o `CLAUDE.md` ("Tempo real" com a subseção da presença, e as armadilhas), o README, este roteiro (a seção "3b — Presença", o E2E e o teste humano dela, e a linha da presença na tabela de retenção), o `docs/casa.md` (o teste humano da presença), o `docs/fase-3b1-presenca.md` e uma nota no `docs/fase-3a.md`.
+  - **Próximo passo:** o commit da 3b.1, quando o usuário pedir. Depois, a versão de casa (backup, worktree, reinício) e o teste humano do `docs/casa.md`, "Presença".
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.
@@ -679,7 +736,16 @@ Dividida em 19/12/2026: a **3a** (sincronização) está feita, e a **3b** (pres
   - **Aviso:** "Reconectando…" depois de 3 s sem conexão.
 - **Animação no celular:** FLIP com `element.animate`, medindo o cartão antes e depois de o cache mudar. O cartão novo entra com fade. Sem biblioteca de animação e sem animar com `prefers-reduced-motion`. Não usa `transition` por `style` porque a CSP estrita recusa estilo por atributo.
 
-#### 3b — Presença (a fazer; ganha plano próprio, com revisão de segurança)
+#### 3b — Presença (3b.1, feita em 20/12/2026; o plano é `docs/fase-3b1-presenca.md`)
+O que foi feito vale sobre o desenho abaixo, que é o de 17/11:
+- **Quem está online:** o servidor manda `online {userIds}`, só com ids. O nome de exibição e o handle vêm da lista de membros, e a cor, do número do handle. Não existe `presence.members` com `handle` e `color`.
+- **O rótulo** é o nome de exibição, e o handle aparece no `title` da bolinha.
+- **No celular, só as bolinhas:** o celular não recebe cursor nem arraste (o `sub` leva `cursors: false`) e nunca manda nada da presença. Vale para toda tela sem mouse: o tablet e o celular deitado ganham o quadro pela largura, mas o toque nunca é transmitido (R1 da revisão do código).
+- **A taxa:** o cliente manda no máximo uma mensagem a cada 66 ms (cerca de 15 Hz), somando cursor e arraste. Os orçamentos são próprios: 40 por segundo por socket e 60 por segundo por pessoa. O `sub` continua com 30 por minuto.
+- **O tamanho:** a mensagem do cliente caiu de 1 KiB para 256 bytes.
+- **O quadro pessoal:** a presença não é desligada por regra. O servidor descarta o cursor e o arraste quando nenhuma outra pessoa da sala desenha cursores.
+
+O desenho original, de 17/11:
 - **Presença (efêmera, nunca persistida):**
   - `presence.members` ao entrar e ao sair: `{userId, handle, color}` (a cor vem do `seq`).
   - `cursor {day, slot, fx, fy}`: a posição é **normalizada à célula**, e não em pixels, para fazer sentido em telas diferentes.
@@ -929,15 +995,18 @@ O roteiro manual cobre só o que um agente não pode ou não deve fazer: usar co
 - No DevTools > Network > WS, a conexão `wss://quadro.<tailnet>.ts.net/ws` deve ficar aberta, com as mensagens chegando na aba Messages. O status pode aparecer como 101 ou, por HTTP/2, como 200. Os dois estão certos.
 
 #### 3b — Presença
-**E2E** (dois `browserContext`, mais um contexto de celular):
-- o cursor de A aparece para B;
-- quando A arrasta uma tarefa, B vê o fantasma antes de A soltar;
-- o celular recebe o arraste, mas não desenha cursor;
-- depois que A remove B do grupo, B para de receber a presença.
+**E2E** (feito na 3b.1: `e2e/presenca.spec.ts` e uma jornada do `e2e/mobile.spec.ts`):
+- as bolinhas das duas pessoas, e a de A some quando A fecha a página;
+- o cursor de A aparece para B, com o nome, na mesma célula;
+- quando A arrasta uma tarefa, B vê o fantasma no destino antes de A soltar, e ele some ao soltar;
+- o celular mostra as bolinhas, não recebe nem desenha cursor e não manda nada da presença;
+- depois que A remove B do grupo, B fica sem bolinha e sem cursor de A.
 
-**Você testa** com duas contas do mesmo grupo:
-- Mova o mouse numa delas. O cursor deve aparecer na outra com o handle e andar sem travar.
+**Você testa** com duas contas do mesmo grupo (o roteiro completo está em `docs/casa.md`, "Presença"):
+- As bolinhas aparecem no cabeçalho das duas e somem quando uma sai.
+- Mova o mouse numa delas. O cursor deve aparecer na outra com o nome de exibição e andar sem travar.
 - Arraste uma tarefa numa delas. A outra deve ver o fantasma antes de você soltar e a tarefa andando depois.
+- No celular, só as bolinhas.
 
 #### 3b — Grade de horários e replicar na semana
 **E2E:**
@@ -1094,6 +1163,7 @@ O texto final precisa ser revisado por quem responde juridicamente pelo app (a p
 | Bloqueio de reconvite (depois de recusar ou sair) | 30 dias | é apagado |
 | Registro de auditoria | 180 dias | **é apagado** (decisão de 19/11/2026: anonimizar não bastava, porque o id do quadro, junto com o dono, reidentifica quem agiu) |
 | IP e hash do `sub` do Google (limites de taxa) | até 24 h, só em memória | somem sozinhos; zeram também quando o servidor reinicia |
+| Presença num quadro de grupo (quem está nele, o ponteiro e o arraste) | só enquanto o quadro está aberto, só em memória | some quando a pessoa sai do quadro; nunca vai ao banco nem ao log |
 | Backup (Litestream) | 7 dias de retenção | o que foi apagado some também do backup em até ~10 dias (retenção + intervalo do snapshot + expiração das versões no bucket) |
 
 Um job diário no próprio processo, sem cron externo, aplica a tabela, lendo a hora pelo `server/src/clock.ts`.

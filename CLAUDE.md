@@ -1,6 +1,6 @@
 # Quadro de tarefas
 
-Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O que uma pessoa faz num quadro aparece para as outras sem recarregar (tempo real, Fase 3a; ver "Tempo real"). O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Os quadros e a conta ficam num menu lateral, fechado por padrão. Em cada quadro: deck de tarefas à esquerda (recolhível) e quadro à direita, com colunas de segunda a domingo (dias 0 a 6; sábado e domingo entraram depois, como 5 e 6) e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). No sábado e no domingo, o quadro mostra a semana que termina. Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist. No modal, "Repetir também em" cria cópias independentes da tarefa em outros dias, no mesmo horário (não há recorrência ligada).
+Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O que uma pessoa faz num quadro aparece para as outras sem recarregar (tempo real, Fase 3a; ver "Tempo real"). Num grupo, cada pessoa vê quem mais está com o quadro aberto e, no computador, o ponteiro e o arraste dela (presença, Fase 3b.1). O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Os quadros e a conta ficam num menu lateral, fechado por padrão. Em cada quadro: deck de tarefas à esquerda (recolhível) e quadro à direita, com colunas de segunda a domingo (dias 0 a 6; sábado e domingo entraram depois, como 5 e 6) e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). No sábado e no domingo, o quadro mostra a semana que termina. Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist. No modal, "Repetir também em" cria cópias independentes da tarefa em outros dias, no mesmo horário (não há recorrência ligada).
 
 - O repositório usa npm workspaces: `shared/` (regras puras e zod), `server/` (Fastify + `node:sqlite`) e `web/` (React + Vite).
 - Exige Node ≥ 24.
@@ -138,8 +138,8 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
 - O guard confere o `Host` por igualdade (`127.0.0.1`/`localhost` × `3001`/`5173`; no deploy, só o host do `APP_ORIGIN`) e o `Origin` contra uma allowlist. Ele lê sempre o header `Host` cru, nunca `request.hostname`. O proxy do Vite usa `changeOrigin: false`.
 - `GET /api/me` responde 200 com `{user: null}` sem sessão, e não 401: o Chromium escreveria o 401 no console, e a fixture do E2E reprovaria as jornadas.
 
-## Tempo real (Fase 3a; o plano é `docs/fase-3a.md`)
-- **Desenho:** o WebSocket em `/ws` só entrega eventos do servidor, e toda mutação continua por HTTP. O banco é a fonte da verdade: cada quadro tem um `version`, que sobe exatamente 1 a cada mudança nas tarefas. Membros, nome e dono não mexem nele. Sem CRDT, e com um processo só: o `BoardHub` fica na memória.
+## Tempo real (Fase 3a e a presença da 3b.1; os planos são `docs/fase-3a.md` e `docs/fase-3b1-presenca.md`)
+- **Desenho:** o WebSocket em `/ws` nunca recebe mutação: toda mutação continua por HTTP. Do cliente só chegam a assinatura e a presença, que é efêmera e nunca vai ao banco nem ao log. O banco é a fonte da verdade: cada quadro tem um `version`, que sobe exatamente 1 a cada mudança nas tarefas. Membros, nome e dono não mexem nele. Sem CRDT, e com um processo só: o `BoardHub` fica na memória.
 - **Borda fechada:** o `/ws` é a segunda porta de entrada, fora da tabela de rotas do Fastify (`server/src/realtime/wsServer.ts`, `ws` com `noServer`).
   - Ele é o **único** ouvinte de `upgrade` do servidor, e qualquer outro caminho de upgrade dá 404. O `wsServer.test.ts` trava as duas coisas. Não registre outro ouvinte.
   - A ordem do upgrade é fixa. Uma recusa é uma resposta HTTP sem corpo:
@@ -153,11 +153,17 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
     8. tetos (429);
     9. handshake.
   - A API `WebSocket` do navegador não manda header, então o `X-Quadro-Client` não se aplica. A defesa é a `Origin` exata mais o cookie.
-  - Opções do `ws`: `maxPayload` de 1 KiB, `perMessageDeflate: false`, `clientTracking: false`, `autoPong: false` e `closeTimeout` de 5 s.
+  - Opções do `ws`: `maxPayload` de 256 bytes (`WS_MAX_CLIENT_MESSAGE_BYTES`), `perMessageDeflate: false`, `clientTracking: false`, `autoPong: false` e `closeTimeout` de 5 s.
   - Nada pode derrubar o processo: todo socket tem ouvinte de `error`, e o upgrade, as mensagens e a varredura ficam em `try/catch`.
 - **Protocolo** (`shared/src/events.ts`):
-  - O cliente só manda `{t:'sub', boardId}`, no máximo 30 por minuto por socket. Cada socket assina um quadro, e um `sub` novo troca o anterior.
-  - O servidor manda `ready`, `task.created`, `task.updated` (também no redimensionar), `task.deleted`, `positions` (arraste, troca e reset) e `members.changed` (sem versão).
+  - O cliente manda três mensagens, uma união discriminada por `t`, com `strictObject`:
+    - `sub {boardId, cursors?}`, no máximo 30 por minuto por socket (`subsPerMinute`). Cada socket assina um quadro, e um `sub` novo troca o anterior. O `cursors` é `true` só no desktop com mouse (`FINE_POINTER_QUERY`, `(hover: hover) and (pointer: fine)`) e `false` no celular, no tablet e no celular deitado. Um `sub` novo sai quando isso muda;
+    - `cursor {at: {day, slot, fx, fy} | null}`, com `fx` e `fy` entre 0 e 1, arredondados a 0,01;
+    - `drag {drag: {taskId, over: {day, slot} | null} | null}`.
+    - `cursor` e `drag` antes de um `sub` fecham com 4400.
+  - O servidor manda `ready`, `task.created`, `task.updated` (também no redimensionar), `task.deleted`, `positions` (arraste, troca e reset) e `members.changed` (sem versão). Da presença, sem versão:
+    - `online {userIds}`: a foto logo depois de todo `ready` e, depois, só quando o conjunto de pessoas da sala muda;
+    - `presence {users: [{userId, cursor, drag}]}`: só para quem pediu `cursors`. A foto vai depois do `online`.
   - Todo evento leva `boardId`. O cliente valida com zod e descarta o que não for do quadro assinado, inclusive tarefa de outro quadro.
 - **Códigos de fechamento (`WS_CLOSE`):**
   - 4001: sessão encerrada;
@@ -174,6 +180,35 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
 - **Invariante do registro:** só entra no `BoardHub` quem está no registro de conexões (`connections.ts`), e sair do registro é o primeiro passo de qualquer fechamento.
   - A vaga é reservada no upgrade, antes do handshake. Um socket que ainda não assinou nada também conta e também é derrubado.
   - Tetos: 20 sockets por sessão, 50 por pessoa, 100 por IP (só atrás do proxy), 5 000 no total e 200 por quadro.
+- **Presença (Fase 3b.1):**
+  - **Identidade só pela sessão:** o servidor nunca aceita `userId`, nome nem cor do cliente, e o que repassa é um objeto reconstruído com o `connection.userId`. O socket só leva o `userId`: o nome de exibição e o handle vêm da lista de membros (`usePeople`, atrás do `requireMember`), e a cor sai do número do handle (`person-color--0` a `--7`).
+  - **Junta antes de mandar:** `server/src/realtime/presence.ts` guarda o último estado de cada pessoa em cada quadro e manda um frame a cada 50 ms (`presenceFlushMs`), só com quem mudou, até 200 pessoas por frame, serializado uma vez.
+  - **Quem escreveu cada campo:** o `cursor` e o `drag` guardam a conexão que os escreveu. Quando ela sai, o campo vira `null`, para não sobrar fantasma. A pessoa sai do `online` quando fecha a última conexão.
+  - **Só para quem desenha:** o `presence` só vai a quem pediu `cursors`. O servidor descarta `cursor` e `drag` quando nenhuma **outra** pessoa da sala tem `cursors: true`, o que cobre o quadro pessoal e as abas da própria pessoa.
+  - **Pode ser pulado:** acima de 64 KiB na fila de saída, o `presence` é pulado sem derrubar a conexão. Ela fica marcada (`missedPresence`) e recebe a foto quando a fila esvazia. Os eventos de tarefa continuam com o corte de 1 MiB.
+    - Sem outra mudança na sala, a nova tentativa da foto espera 1 s (`DEFAULT_PRESENCE_RESYNC_MS`), e não os 50 ms do envio: um leitor lento não mantém um timer a 20 Hz.
+    - Quem deixa de pedir cursores perde a marca e não recebe a foto.
+  - **Orçamentos**, com o relógio injetado. Um relógio que volta (ajuste do NTP) reinicia a janela. O `presenceStats()` mostra quantas pessoas têm orçamento na memória (`budgets`), que volta a 0 quando elas fecham tudo:
+
+    | Orçamento | Limite | Passou do limite |
+    |---|---|---|
+    | `sub` por socket | 30 por minuto | 4008 |
+    | presença por socket | 40 por segundo | 4008 |
+    | presença por pessoa, somando os sockets | 60 por segundo | 4008 no socket que passou |
+    | consulta de `taskId` do `drag`, por socket | 60 por minuto | o `drag` não é repassado, e o socket não fecha |
+
+  - **O `drag`** é validado com `boards.taskBoardForMember(taskId, userId) === connection.boardId`, num cache de 32 pares por socket (inclusive os negativos), zerado a cada `sub`. O inválido é descartado em silêncio, e `drag: null` não consulta nada.
+  - **Sessão:** a presença nunca chama o `resolveSessionUser`, então nunca renova a sessão. O `sub` revalida, e a varredura e a revogação na hora cobrem o resto.
+  - **Cliente** (`web/src/realtime/presence.ts`):
+    - o store fica fora do React (`useSyncExternalStore`), sem a própria pessoa, e ignora o `presence` de quem não está no `online`. Um ponteiro andando redesenha só a camada dele;
+    - o emissor é um só: no máximo uma mensagem a cada 66 ms, os finais (`null`) na hora, nada sem outra pessoa online e nenhum ponteiro durante o próprio arraste;
+    - **sem mouse, nada sai:** o emissor só manda com `cursors` ligado, e o toque nunca é transmitido (`isTouch`, no `pointermove` e no `activatorEvent` do arraste). Um tablet ou um celular deitado ganham o layout do quadro pela largura, mas só mostram as bolinhas;
+    - a cada `ready`, o store esquece os ponteiros e os arrastes (`clearPeers`): a foto que vem depois é a verdade;
+    - o `boardSocket.send` só manda depois do `ready` da conexão atual, sem fila;
+    - o `useBoardSocket` devolve `{status, presence, emitter}` e zera o store e o emissor com qualquer status diferente de `open`.
+  - **Tela:** as bolinhas (`OnlineAvatars`) ficam no cabeçalho, no desktop e no celular. O ponteiro e o fantasma (`PresenceLayer`) só existem no desktop com mouse: uma camada `aria-hidden` dentro de `.board__scroll`, posicionada pela diferença entre os `getBoundingClientRect` da `<td>` (`data-day`, `data-slot`) e da camada. Ela se redesenha no `resize` da janela e pelo `ResizeObserver` do quadro (recolher o deck).
+  - **Nomes:** o nome de exibição não é único. Quando duas pessoas online têm o mesmo nome, o handle vai junto, num `<bdi>` (`sameNameIds`). No `title`, o nome vai isolado com U+2068 e U+2069 (`personTitle`).
+  - **Privacidade:** a `/privacidade` descreve a presença em "O que coletamos", "Para que usamos", "Quem vê" e nos prazos. Mudou o que a presença mostra, mude o texto.
 - **Revogação na hora:** toda rota ou rotina que tira acesso chama o `RealtimeNotifier` (`server/src/realtime/notifier.ts`) depois do commit. **Um caminho novo que tire acesso também precisa chamá-lo.**
 
   | Ação | Notificação | Efeito |
@@ -185,6 +220,7 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
   | apagar a conta (rota, admin ou retenção) | `accountDeleted` | 4001 em todas as conexões da pessoa |
   | mudar membros, nome ou dono | `membersChanged` | evento `members.changed` |
 
+  - Todo fechamento tira a pessoa do `online` no envio seguinte da presença, e o que a conexão escreveu (ponteiro e arraste) vira `null`.
   - A varredura, a cada 30 s, é a rede de segurança. Ela manda o ping, revalida a sessão com `isSessionStillValid` (só lê e não estende o prazo) e reconfere o vínculo com o quadro (4004).
 - **Log:** só `{ws:'upgrade', status}`, `{ws:'close', code}` e `{ws, kind}`. Nunca IP, cookie, `Origin`, quadro nem headers: o `tailscale serve` põe o e-mail da pessoa em `Tailscale-User-*`.
 - **IP:** o `clientIp` (`realtime/clientIp.ts`) só lê o `X-Forwarded-For` atrás do proxy e com o `remoteAddress` no loopback. Ele ignora `X-Real-IP`, `Forwarded` e `Tailscale-*`, e a paridade com o `request.ip` do Fastify é testada.
@@ -213,8 +249,9 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
   - No dev, o proxy do Vite tem `'/ws'` com `ws: true` e `changeOrigin: false`.
   - No Caddy, o `/ws` fica fora da compressão.
 - **Testes:**
-  - O `createTestApp` aceita `realtime`. O padrão é sem o timer do ping, e o teste chama `app.realtime.sweep()`.
-  - No servidor, use `server/test/helpers/wsClient.ts` (`ws` real numa porta efêmera) ou o `fakeRealtimeSocket.ts`.
+  - O `createTestApp` aceita `realtime`. O padrão é sem o timer do ping nem o da presença (`presenceFlushMs: 0`), e o teste chama `app.realtime.sweep()` e `app.realtime.flushPresence()`.
+  - No servidor, use `server/test/helpers/wsClient.ts` (`ws` real numa porta efêmera) ou o `fakeRealtimeSocket.ts`. O `wsClient` guarda o `online` e o `presence` à parte, em `socket.presence`: o `events` e o `next()` só veem os eventos do quadro.
+  - Os orçamentos por segundo dependem do relógio: com o relógio fixo do `createTestApp`, a janela nunca vira. Para medir taxa, passe um `now` mutável.
   - No web, use o `createFakeSocketServer` (`web/src/test/fakeSocket.ts`) pela opção `connect` do `renderWithProviders`. Sem `SocketProvider`, o tempo real fica desligado.
 
 ## Produção e deploy (Fase 2b; o plano é `docs/fase-2b.md`, o passo a passo é `docs/deploy.md`)
@@ -284,6 +321,13 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O q
   - Por isso, o `useBoardSocket` só apaga o cache do quadro perdido (4003 e 4004), e só zera a sessão no 4001, quando o `App` desmonta.
 - **Status do socket fora do estado do React:** um `setState` no `App` durante o logout redesenharia o quadro com o cache já zerado e faria GETs com 401. O status fica no store externo (`createSocketStatusStore`), e só o `ConnectionNotice` o lê.
 - **StrictMode no dev:** o efeito monta duas vezes, e o Chromium avisa "WebSocket is closed before the connection is established". É aviso, e não erro: não reprova o E2E nem aparece no `producao`.
+- **Presença nos testes:**
+  - A `PresenceLayer` lê o `getBoundingClientRect` da `<td>` e o da camada. Faça stub dos dois, como no `PresenceLayer.test.tsx`.
+  - O `usePeople` busca a lista de novo só uma vez por id que falta. Num teste, troque os membros no fake **antes** de o id aparecer no `online`.
+  - A camada é `aria-hidden`. No E2E, ache o ponteiro e o fantasma pela classe (`.peer-cursor`, `.peer-ghost`) com `filter({ hasText })`, e as bolinhas pela lista "Também neste quadro: …".
+  - O emissor não manda nada sem outra pessoa online. No E2E, espere a bolinha da outra pessoa aparecer antes de mexer o ponteiro ou arrastar.
+  - O `setViewport` tem três telas: `desktop` (com mouse), `mobile` e `tablet` (larga, sem mouse). A query de ponteiro fino só casa no `desktop`.
+  - No E2E, o projeto `mobile` (Pixel 7) não tem mouse. Com `page.setViewportSize({ width: 915, height: 412 })`, ele vira o celular deitado: o quadro aparece, mas a presença não sai.
 - **Queda de rede no E2E** (`e2e/tempo-real.spec.ts`):
   - O `page.routeWebSocket` abre a conexão real de dentro da página, com a mesma `Origin` e o mesmo cookie, e o teste derruba a conexão por ele, junto do `context.setOffline`.
   - O `close` e o `send` do `WebSocketRoute` engolem erros.

@@ -1,4 +1,5 @@
 import { SLOTS, dayName } from '@quadro/shared';
+import type { ReactNode } from 'react';
 import { cellKey, type BoardColumn, type BoardLayout } from '../lib/board';
 import { formatDayMonth } from '../lib/calendar';
 import { EMPTY_DAY_EVENTS, dayTitle, type DayEvent } from '../lib/calendarEvents';
@@ -15,13 +16,15 @@ export interface BoardProps {
   onResizeTask?: (id: number, span: number) => void;
   /** Eventos da agenda da Apple por dia (bolinha roxa no cabeçalho). */
   eventsByDay?: ReadonlyMap<number, readonly DayEvent[]>;
+  /** Desenhado sobre o quadro, dentro da área que rola (a presença: ponteiros e fantasmas). */
+  overlay?: ReactNode;
 }
 
 /**
  * Quadro da semana: colunas segunda a domingo, linhas de 30 min (05:00 – 22:00).
  * Uma tarefa de vários slots é desenhada na célula de início, com a altura da faixa.
  */
-export function Board({ columns, layout, onOpenTask, onResizeTask, eventsByDay = EMPTY_DAY_EVENTS }: BoardProps) {
+export function Board({ columns, layout, onOpenTask, onResizeTask, eventsByDay = EMPTY_DAY_EVENTS, overlay }: BoardProps) {
   return (
     <section className="board" aria-label="Quadro da semana">
       <div className="board__scroll">
@@ -72,6 +75,7 @@ export function Board({ columns, layout, onOpenTask, onResizeTask, eventsByDay =
             ))}
           </tbody>
         </table>
+        {overlay}
       </div>
     </section>
   );

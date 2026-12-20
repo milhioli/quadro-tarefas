@@ -307,7 +307,7 @@ describe('App — tempo real', () => {
     renderWithProviders(<App clock={clock} />, { api, connect: server.connect });
     await screen.findByRole('region', { name: 'Tarefas (1)' });
     act(() => server.last().open());
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: true }]);
 
     act(() => server.last().receive({ t: 'ready', boardId: 1, version: api.versionOf(1) }));
     act(() =>
@@ -321,6 +321,25 @@ describe('App — tempo real', () => {
     const deck = await screen.findByRole('region', { name: 'Tarefas (2)' });
     expect(within(deck).getByRole('button', { name: /Da outra pessoa/ })).toBeInTheDocument();
     expect(api.calls.filter((c) => c.method === 'listTasks')).toHaveLength(1);
+  });
+
+  it('tela larga sem mouse (tablet, celular deitado): o quadro aparece, mas o sub vai sem cursores e não há camada da presença (R1)', async () => {
+    setViewport('tablet');
+    const server = createFakeSocketServer();
+    const api = createFakeApi([makeTask({ id: 1, title: 'No deck' })]);
+    const { container } = renderWithProviders(<App clock={clock} />, { api, connect: server.connect });
+    await screen.findByRole('region', { name: 'Tarefas (1)' });
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    act(() => server.last().open());
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: false }]);
+    expect(container.querySelector('.presence-layer')).toBeNull();
+    // Ganhou um mouse (o layout muda): o sub novo pede os cursores, e a camada aparece.
+    act(() => setViewport('desktop'));
+    expect(server.last().messages()).toEqual([
+      { t: 'sub', boardId: 1, cursors: false },
+      { t: 'sub', boardId: 1, cursors: true },
+    ]);
+    expect(container.querySelector('.presence-layer')).not.toBeNull();
   });
 
   it('com o cache já zerado (logout), a queda do socket não faz o App buscar as tarefas de novo (seria 401)', async () => {

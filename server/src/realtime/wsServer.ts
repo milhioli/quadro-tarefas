@@ -1,7 +1,14 @@
 import { STATUS_CODES, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import fastifyCookie from '@fastify/cookie';
-import { WS_CLOSE, WS_MAX_CLIENT_MESSAGE_BYTES, WS_PATH, parseClientMessage } from '@quadro/shared';
+import {
+  WS_CLOSE,
+  WS_MAX_CLIENT_MESSAGE_BYTES,
+  WS_PATH,
+  parseClientMessage,
+  type ClientMessage,
+  type PresenceMessage,
+} from '@quadro/shared';
 import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type RawData, type ServerOptions, type WebSocket } from 'ws';
 import { isActiveMember, requireMember } from '../auth/access';
@@ -17,6 +24,7 @@ import { hasProfile } from '../repositories/userRepository';
 import type { BoardHub } from './boardHub';
 import { clientIp } from './clientIp';
 import type { Connection, ConnectionRegistry } from './connections';
+import { DEFAULT_PRESENCE_FLUSH_MS, createPresence, type PresenceStats } from './presence';
 
 /**
  * O WebSocket do tempo real (Fase 3a), em `/ws`, fora da tabela de rotas do
@@ -40,6 +48,15 @@ import type { Connection, ConnectionRegistry } from './connections';
  * Nada aqui pode derrubar o processo: todo socket e toda conexão têm ouvinte
  * de `error`, e o upgrade, as mensagens e a varredura ficam em try/catch.
  *
+ * Mensagens do cliente (Fase 3b.1), cada tipo com o seu orçamento:
+ *  - `sub`: 30 por minuto por socket; revalida a sessão e o vínculo, como o HTTP;
+ *  - `cursor` e `drag` (presença): 40 por segundo por socket e 60 por pessoa,
+ *    somando os sockets dela. Nunca revalidam nem renovam a sessão (O4): a
+ *    varredura e a revogação na hora cobrem. O `drag` só é repassado se a
+ *    tarefa é do quadro assinado, com um cache de 32 respostas por socket
+ *    (zerado a cada `sub`) e até 60 consultas por minuto; passou disso, o
+ *    `drag` não é repassado, e o socket continua.
+ *
  * Log: só `{ws:'upgrade', status}`, `{ws:'close', code}` e `{ws, kind}`.
  * Nunca IP, cookie, Origin, quadro nem headers (o `tailscale serve` põe o
  * e-mail da pessoa em `Tailscale-User-*`).
@@ -48,15 +65,29 @@ import type { Connection, ConnectionRegistry } from './connections';
 export interface RealtimeOptions {
   /** Intervalo do ping e da revalidação da sessão. 0 = sem timer (os testes chamam `sweep`). */
   pingIntervalMs?: number;
-  /** Mensagens do cliente por minuto, por socket. */
-  messagesPerMinute?: number;
+  /** `sub` por minuto, por socket. */
+  subsPerMinute?: number;
+  /** Mensagens de presença (`cursor` e `drag`) por segundo, por socket. */
+  presencePerSecond?: number;
+  /** Mensagens de presença por segundo, por pessoa, somando todos os sockets dela (R4). */
+  presencePerUserPerSecond?: number;
+  /** Consultas ao banco para validar o `taskId` do `drag`, por minuto, por socket. */
+  taskChecksPerMinute?: number;
+  /** Intervalo do envio da presença. 0 = sem timer (os testes chamam `flushPresence`). */
+  presenceFlushMs?: number;
   /** Quanto o desligamento espera os clientes responderem ao 1001 antes de derrubar. */
   shutdownGraceMs?: number;
 }
 
 export const DEFAULT_PING_INTERVAL_MS = 30_000;
-export const DEFAULT_MESSAGES_PER_MINUTE = 30;
+export const DEFAULT_SUBS_PER_MINUTE = 30;
+export const DEFAULT_PRESENCE_PER_SECOND = 40;
+export const DEFAULT_PRESENCE_PER_USER_PER_SECOND = 60;
+export const DEFAULT_TASK_CHECKS_PER_MINUTE = 60;
 export const DEFAULT_SHUTDOWN_GRACE_MS = 500;
+/** Respostas guardadas por socket na validação do `drag` (B1 da revisão da 3b.1). */
+export const TASK_CHECK_CACHE_SIZE = 32;
+const SECOND = 1000;
 const MINUTE = 60_000;
 /** Quanto o `ws` espera o fechamento do cliente depois do nosso, antes de derrubar o TCP. */
 export const CLOSE_TIMEOUT_MS = 5000;
@@ -89,6 +120,40 @@ export interface RealtimeHandle {
   registry: ConnectionRegistry;
   /** Uma varredura: ping, quem não respondeu cai, e a sessão de cada conexão é revalidada. */
   sweep(): void;
+  /** Manda a presença pendente agora (com `presenceFlushMs: 0`, os testes chamam). */
+  flushPresence(): void;
+  /** Tamanho do estado da presença na memória, com os orçamentos por pessoa (`budgets`). */
+  presenceStats(): RealtimePresenceStats;
+}
+
+export interface RealtimePresenceStats extends PresenceStats {
+  /** Pessoas com orçamento de presença na memória (sai quando ela fica sem conexões). */
+  budgets: number;
+}
+
+/** Janela fixa de um orçamento. */
+interface Budget {
+  start: number;
+  count: number;
+}
+
+/** Conta mais uma no orçamento; false = passou do limite. */
+function spend(budget: Budget, at: number, windowMs: number, max: number): boolean {
+  // O relógio que volta (um ajuste do NTP) também reinicia a janela (O4 da revisão do código).
+  if (at < budget.start || at - budget.start >= windowMs) {
+    budget.start = at;
+    budget.count = 0;
+  }
+  budget.count += 1;
+  return budget.count <= max;
+}
+
+interface SocketState {
+  subs: Budget;
+  presence: Budget;
+  taskChecks: Budget;
+  /** taskId → é do quadro assinado. Zerado a cada `sub`; o mais antigo sai primeiro. */
+  tasks: Map<number, boolean>;
 }
 
 declare module 'fastify' {
@@ -123,9 +188,21 @@ const ignoreSocketError = (): void => {
 
 export function registerRealtime(app: FastifyInstance, deps: RealtimeDeps, options: RealtimeOptions = {}): RealtimeHandle {
   const pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
-  const messagesPerMinute = options.messagesPerMinute ?? DEFAULT_MESSAGES_PER_MINUTE;
+  const subsPerMinute = options.subsPerMinute ?? DEFAULT_SUBS_PER_MINUTE;
+  const presencePerSecond = options.presencePerSecond ?? DEFAULT_PRESENCE_PER_SECOND;
+  const presencePerUserPerSecond = options.presencePerUserPerSecond ?? DEFAULT_PRESENCE_PER_USER_PER_SECOND;
+  const taskChecksPerMinute = options.taskChecksPerMinute ?? DEFAULT_TASK_CHECKS_PER_MINUTE;
   const shutdownGraceMs = options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
   const { registry, hub } = deps;
+  const presence = createPresence(hub, {
+    flushMs: options.presenceFlushMs ?? DEFAULT_PRESENCE_FLUSH_MS,
+    onError: (error) => logError('presence', error),
+  });
+  /** O orçamento de presença de cada pessoa, somando os sockets dela. Sai quando ela fica sem conexões. */
+  const userBudgets = new Map<number, Budget>();
+  registry.onRemove((connection) => {
+    if (registry.forUser(connection.userId).length === 0) userBudgets.delete(connection.userId);
+  });
   const serverOptions: ServerOptionsWithCloseTimeout = {
     noServer: true,
     maxPayload: WS_MAX_CLIENT_MESSAGE_BYTES,
@@ -155,26 +232,26 @@ export function registerRealtime(app: FastifyInstance, deps: RealtimeDeps, optio
     socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   }
 
-  function onMessage(connection: Connection, state: { windowStart: number; count: number }, data: RawData, isBinary: boolean) {
+  function onMessage(connection: Connection, state: SocketState, data: RawData, isBinary: boolean) {
     // Já fechada pelo servidor (4400, 4004, 4008…): o `ws` ainda entrega o que
     // estava no caminho, e um `sub` agora a poria num quadro de onde ninguém a tiraria.
     if (!registry.has(connection)) return;
-    const at = deps.now().getTime();
-    if (at - state.windowStart >= MINUTE) {
-      state.windowStart = at;
-      state.count = 0;
-    }
-    state.count += 1;
-    if (state.count > messagesPerMinute) {
-      registry.close(connection, WS_CLOSE.RATE_LIMITED);
-      return;
-    }
     const message = isBinary ? null : parseClientMessage(toText(data));
     if (!message) {
       registry.close(connection, WS_CLOSE.INVALID_MESSAGE);
       return;
     }
-    // `sub`: a sessão ainda vale e a pessoa é membro ativo, a mesma checagem do HTTP.
+    const at = deps.now().getTime();
+    if (message.t === 'sub') onSub(connection, state, message, at);
+    else onPresence(connection, state, message, at);
+  }
+
+  function onSub(connection: Connection, state: SocketState, message: Extract<ClientMessage, { t: 'sub' }>, at: number) {
+    if (!spend(state.subs, at, MINUTE, subsPerMinute)) {
+      registry.close(connection, WS_CLOSE.RATE_LIMITED);
+      return;
+    }
+    // A sessão ainda vale e a pessoa é membro ativo, a mesma checagem do HTTP.
     if (!isSessionStillValid(deps.session, connection.tokenHash, connection.userId)) {
       registry.close(connection, WS_CLOSE.SESSION_ENDED);
       return;
@@ -186,18 +263,75 @@ export function registerRealtime(app: FastifyInstance, deps: RealtimeDeps, optio
       registry.close(connection, WS_CLOSE.NO_ACCESS);
       return;
     }
-    if (!hub.subscribe(connection, message.boardId)) {
+    if (!hub.subscribe(connection, message.boardId, message.cursors === true)) {
       registry.close(connection, WS_CLOSE.RATE_LIMITED);
       return;
     }
+    // As respostas da validação do `drag` eram do quadro anterior (R3).
+    state.tasks.clear();
     // Síncrono: nenhuma mutação roda entre o subscribe e a leitura da versão.
     hub.send(connection, { t: 'ready', boardId: message.boardId, version: deps.boardVersion(message.boardId) });
+    presence.sendSnapshot(connection);
+  }
+
+  function onPresence(connection: Connection, state: SocketState, message: PresenceMessage, at: number) {
+    // Presença sem quadro assinado: o cliente não segue o protocolo.
+    if (connection.boardId === null) {
+      registry.close(connection, WS_CLOSE.INVALID_MESSAGE);
+      return;
+    }
+    if (!spend(state.presence, at, SECOND, presencePerSecond)) {
+      registry.close(connection, WS_CLOSE.RATE_LIMITED);
+      return;
+    }
+    let userBudget = userBudgets.get(connection.userId);
+    if (!userBudget) {
+      userBudget = { start: at, count: 0 };
+      userBudgets.set(connection.userId, userBudget);
+    }
+    if (!spend(userBudget, at, SECOND, presencePerUserPerSecond)) {
+      registry.close(connection, WS_CLOSE.RATE_LIMITED);
+      return;
+    }
+    if (message.t === 'cursor') {
+      presence.update(connection, { cursor: message.at });
+      return;
+    }
+    // A tarefa pode ter sido apagada no meio do arraste: um `drag` inválido é só descartado.
+    if (message.drag !== null && !taskInBoard(connection, state, message.drag.taskId, at)) return;
+    presence.update(connection, { drag: message.drag });
+  }
+
+  /** A tarefa é do quadro assinado, e a pessoa é membro ativo dele. */
+  function taskInBoard(connection: Connection, state: SocketState, taskId: number, at: number): boolean {
+    const cached = state.tasks.get(taskId);
+    if (cached !== undefined) {
+      // Volta para o fim: é o mais recente.
+      state.tasks.delete(taskId);
+      state.tasks.set(taskId, cached);
+      return cached;
+    }
+    // Toda consulta conta, inclusive a de um id que não existe.
+    if (!spend(state.taskChecks, at, MINUTE, taskChecksPerMinute)) return false;
+    const valid = deps.boards.taskBoardForMember(taskId, connection.userId) === connection.boardId;
+    state.tasks.set(taskId, valid);
+    if (state.tasks.size > TASK_CHECK_CACHE_SIZE) {
+      const oldest = state.tasks.keys().next();
+      if (!oldest.done) state.tasks.delete(oldest.value);
+    }
+    return valid;
   }
 
   function accept(connection: Connection, ws: WebSocket): void {
     live.add(ws);
     app.log.info({ ws: 'upgrade', status: 101 });
-    const state = { windowStart: deps.now().getTime(), count: 0 };
+    const start = deps.now().getTime();
+    const state: SocketState = {
+      subs: { start, count: 0 },
+      presence: { start, count: 0 },
+      taskChecks: { start, count: 0 },
+      tasks: new Map(),
+    };
     // Frame grande demais (1009), UTF-8 inválido, frame sem máscara: o `ws` fecha sozinho depois do `error`.
     ws.on('error', (error) => logError('socket', error));
     ws.on('pong', () => {
@@ -306,6 +440,7 @@ export function registerRealtime(app: FastifyInstance, deps: RealtimeDeps, optio
   // conexões abertas, e um socket de WebSocket seguraria o desligamento.
   app.addHook('preClose', async () => {
     if (timer) clearInterval(timer);
+    presence.close();
     app.server.off('upgrade', onUpgrade);
     const open = [...live];
     for (const connection of registry.connections()) registry.close(connection, WS_CLOSE.GOING_AWAY);
@@ -323,5 +458,11 @@ export function registerRealtime(app: FastifyInstance, deps: RealtimeDeps, optio
     for (const ws of live) ws.terminate();
   });
 
-  return { hub, registry, sweep };
+  return {
+    hub,
+    registry,
+    sweep,
+    flushPresence: presence.flush,
+    presenceStats: () => ({ ...presence.stats(), budgets: userBudgets.size }),
+  };
 }

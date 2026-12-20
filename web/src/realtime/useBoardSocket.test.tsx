@@ -12,7 +12,7 @@ import { RECONNECTING_NOTICE_MS, createSocketStatusStore, useBoardSocket, useRec
 const GROUP: BoardSummary = { id: 7, name: 'Casa', kind: 'group', role: 'editor' };
 const MEMBERS: Member[] = [];
 
-function setup(boardId = 1, { realtime = true } = {}) {
+function setup(boardId = 1, { realtime = true, cursors = false } = {}) {
   const api = createFakeApi();
   const queryClient = createTestQueryClient();
   const server = createFakeSocketServer();
@@ -23,14 +23,14 @@ function setup(boardId = 1, { realtime = true } = {}) {
   const wrapper = createWrapper(api, queryClient, boardId, realtime ? server.connect : undefined);
   const renders = { count: 0 };
   const hook = renderHook(
-    ({ id }) => {
+    ({ id, cursors: wantsCursors }: { id: number; cursors?: boolean }) => {
       renders.count += 1;
-      return useBoardSocket(id);
+      return useBoardSocket(id, { cursors: wantsCursors });
     },
-    { wrapper, initialProps: { id: boardId } },
+    { wrapper, initialProps: { id: boardId, cursors } as { id: number; cursors?: boolean } },
   );
   // O aviso lê o status num componente à parte (como o ConnectionNotice no App).
-  const notice = renderHook(() => useReconnecting(hook.result.current));
+  const notice = renderHook(() => useReconnecting(hook.result.current.status));
   const snapshot = () => queryClient.getQueryData<BoardSnapshot>(tasksKey(boardId));
   const invalidated = (key: readonly unknown[]) => queryClient.getQueryState(key)?.isInvalidated ?? false;
   return { api, queryClient, server, hook, notice, renders, snapshot, invalidated };
@@ -58,18 +58,18 @@ describe('useBoardSocket', () => {
   it('sem SocketProvider não abre conexão nenhuma', () => {
     const { server, hook, notice } = setup(1, { realtime: false });
     expect(server.sockets).toHaveLength(0);
-    expect(hook.result.current.get()).toBeNull();
+    expect(hook.result.current.status.get()).toBeNull();
     expect(notice.result.current).toBe(false);
   });
 
   it('o status vai para o store sem redesenhar quem chama o hook (o App)', () => {
     const { server, hook, renders } = setup();
     const before = renders.count;
-    expect(hook.result.current.get()).toBe('connecting');
+    expect(hook.result.current.status.get()).toBe('connecting');
     act(() => server.last().open());
-    expect(hook.result.current.get()).toBe('open');
+    expect(hook.result.current.status.get()).toBe('open');
     act(() => server.last().serverClose(1006));
-    expect(hook.result.current.get()).toBe('waiting');
+    expect(hook.result.current.status.get()).toBe('waiting');
     expect(renders.count).toBe(before);
   });
 
@@ -77,7 +77,7 @@ describe('useBoardSocket', () => {
     const { server } = opened();
     expect(server.last().url).toBe(socketUrl(window.location));
     expect(server.last().url).toMatch(/^ws:\/\/[^/]+\/ws$/);
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: false }]);
   });
 
   it('o evento seguinte (versão local + 1) entra no cache', () => {
@@ -119,6 +119,141 @@ describe('useBoardSocket', () => {
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenCalledWith({ queryKey: membersKey(1) }, { cancelRefetch: false });
     expect(spy).toHaveBeenCalledWith({ queryKey: BOARDS_KEY }, { cancelRefetch: false });
+  });
+
+  it('online e presence vão para o store da presença, sem a própria pessoa e sem redesenhar o App', () => {
+    const { server, hook, renders } = opened();
+    const before = renders.count;
+    const { presence } = hook.result.current;
+    act(() => {
+      server.last().receive({ t: 'online', boardId: 1, userIds: [FAKE_USER.id, 9] });
+      server.last().receive({
+        t: 'presence',
+        boardId: 1,
+        users: [
+          { userId: 9, cursor: { day: 0, slot: 0, fx: 0.5, fy: 0.5 }, drag: null },
+          { userId: FAKE_USER.id, cursor: { day: 1, slot: 1, fx: 0, fy: 0 }, drag: null },
+        ],
+      });
+    });
+    expect(presence.getOnline()).toEqual([9]);
+    expect(presence.getPeers()).toEqual([{ userId: 9, cursor: { day: 0, slot: 0, fx: 0.5, fy: 0.5 }, drag: null }]);
+    // Presença de outro quadro é descartada pelo socket.
+    act(() => server.last().receive({ t: 'online', boardId: 7, userIds: [5] }));
+    expect(presence.getOnline()).toEqual([9]);
+    expect(renders.count).toBe(before);
+  });
+
+  it('a presença some com a conexão fora do ar, inclusive no 4001 antes do /api/me responder (R8)', () => {
+    for (const code of [1006, WS_CLOSE.SESSION_ENDED]) {
+      const { server, hook, api } = opened();
+      api.getMe = () => new Promise<never>(() => undefined);
+      const { presence } = hook.result.current;
+      act(() => server.last().receive({ t: 'online', boardId: 1, userIds: [9] }));
+      expect(presence.getOnline()).toEqual([9]);
+      act(() => server.last().serverClose(code));
+      expect(presence.getOnline()).toEqual([]);
+      expect(presence.getPeers()).toEqual([]);
+      hook.unmount();
+    }
+  });
+
+  it('o emissor manda pelo socket só depois do ready e com outra pessoa no quadro', () => {
+    const { server, hook } = setup(1, { cursors: true });
+    const { emitter } = hook.result.current;
+    const at = { day: 2, slot: 3, fx: 0.25, fy: 0.75 };
+    act(() => server.last().open());
+    emitter.cursor(at);
+    act(() => server.last().receive({ t: 'ready', boardId: 1, version: 2 }));
+    emitter.cursor(at);
+    act(() => server.last().receive({ t: 'online', boardId: 1, userIds: [FAKE_USER.id, 9] }));
+    emitter.cursor(at);
+    expect(server.last().messages()).toEqual([
+      { t: 'sub', boardId: 1, cursors: true },
+      { t: 'cursor', at },
+    ]);
+    // Caiu: o emissor esquece o que o servidor tinha (o servidor novo não tem nada nosso).
+    act(() => server.last().serverClose(1006));
+    emitter.cursor(null);
+    expect(server.sockets[0]?.messages()).toHaveLength(2);
+  });
+
+  it('o sub leva o pedido de cursores, e virar celular manda um sub novo e apaga o que o servidor tinha', () => {
+    vi.useFakeTimers();
+    const { server, hook } = setup(1, { cursors: true });
+    const { emitter } = hook.result.current;
+    act(() => server.last().open());
+    act(() => {
+      server.last().receive({ t: 'ready', boardId: 1, version: 2 });
+      server.last().receive({ t: 'online', boardId: 1, userIds: [9] });
+    });
+    emitter.cursor({ day: 0, slot: 0, fx: 0, fy: 0 });
+    hook.rerender({ id: 1, cursors: false });
+    expect(server.last().messages()).toEqual([
+      { t: 'sub', boardId: 1, cursors: true },
+      { t: 'cursor', at: { day: 0, slot: 0, fx: 0, fy: 0 } },
+      { t: 'sub', boardId: 1, cursors: false },
+      { t: 'cursor', at: null },
+    ]);
+    expect(server.sockets).toHaveLength(1);
+    // A reconexão já leva o valor novo.
+    act(() => server.last().serverClose(1006));
+    act(() => vi.advanceTimersByTime(2000));
+    act(() => server.last().open());
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: false }]);
+  });
+
+  it('sem cursores (celular, tablet), o emissor não manda nada, nem com outra pessoa no quadro (R1)', () => {
+    const { server, hook } = setup(1, { cursors: false });
+    const { emitter } = hook.result.current;
+    act(() => server.last().open());
+    act(() => {
+      server.last().receive({ t: 'ready', boardId: 1, version: 2 });
+      server.last().receive({ t: 'online', boardId: 1, userIds: [FAKE_USER.id, 9] });
+    });
+    emitter.cursor({ day: 0, slot: 0, fx: 0, fy: 0 });
+    emitter.drag({ taskId: 5, over: { day: 1, slot: 1 } });
+    emitter.drag(null);
+    emitter.cursor(null);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1, cursors: false }]);
+  });
+
+  it('a cada ready, os ponteiros e arrastes antigos saem, e quem está online fica (O3)', () => {
+    const { server, hook } = opened();
+    const { presence } = hook.result.current;
+    act(() => {
+      server.last().receive({ t: 'ready', boardId: 1, version: 2 });
+      server.last().receive({ t: 'online', boardId: 1, userIds: [9] });
+      server.last().receive({
+        t: 'presence',
+        boardId: 1,
+        users: [{ userId: 9, cursor: null, drag: { taskId: 5, over: { day: 1, slot: 1 } } }],
+      });
+    });
+    expect(presence.getPeers()).toHaveLength(1);
+    // O `null` do fim do arraste se perdeu (o layout não pedia cursores). O sub novo traz o ready.
+    act(() => server.last().receive({ t: 'ready', boardId: 1, version: 2 }));
+    expect(presence.getPeers()).toEqual([]);
+    expect(presence.getOnline()).toEqual([9]);
+  });
+
+  it('online e presence não mexem no cache das tarefas nem nas consultas', () => {
+    const { server, queryClient, snapshot, renders } = opened();
+    const before = renders.count;
+    const setData = vi.spyOn(queryClient, 'setQueryData');
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    act(() => {
+      server.last().receive({ t: 'online', boardId: 1, userIds: [9] });
+      server.last().receive({
+        t: 'presence',
+        boardId: 1,
+        users: [{ userId: 9, cursor: { day: 0, slot: 0, fx: 0.5, fy: 0.5 }, drag: { taskId: 5, over: null } }],
+      });
+    });
+    expect(snapshot()).toEqual({ tasks: [], version: 2 });
+    expect(setData).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(renders.count).toBe(before);
   });
 
   it('4003 e 4004: o quadro sai da lista na hora, não reconecta, e o cache dele sai ao desmontar', () => {
@@ -247,7 +382,7 @@ describe('useBoardSocket', () => {
     hook.rerender({ id: 7 });
     expect(first.closedWith).toBe(1000);
     act(() => server.last().open());
-    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 7 }]);
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 7, cursors: false }]);
     expect(server.live()).toHaveLength(1);
   });
 

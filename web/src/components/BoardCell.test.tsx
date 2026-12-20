@@ -26,6 +26,13 @@ describe('BoardCell', () => {
     expect(cell).not.toHaveClass('is-today');
   });
 
+  it('leva o dia e o horário em data-day e data-slot (a presença acha a célula por eles)', () => {
+    render(inRow(<BoardCell day={6} slot={33} label="Domingo 15/11, 21:30 – 22:00" isToday={false} onOpenTask={() => {}} />));
+    const cell = screen.getByRole('cell', { name: 'Domingo 15/11, 21:30 – 22:00' });
+    expect(cell).toHaveAttribute('data-day', '6');
+    expect(cell).toHaveAttribute('data-slot', '33');
+  });
+
   it('mostra a tarefa que começa nela e abre ao clicar', async () => {
     const onOpenTask = vi.fn();
     render(

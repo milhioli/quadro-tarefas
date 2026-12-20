@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import { connect as netConnect } from 'node:net';
-import { parseServerEvent, type ServerEvent } from '@quadro/shared';
+import { parseServerEvent, type PresenceEvent, type ServerEvent } from '@quadro/shared';
 import WebSocket from 'ws';
 import { TEST_HOST, TEST_ORIGIN, type TestApp } from './testApp';
 
@@ -18,16 +18,24 @@ export async function listen(t: TestApp): Promise<number> {
 
 export interface TestSocket {
   ws: WebSocket;
-  /** Todos os eventos recebidos, na ordem. */
+  /**
+   * Os eventos do quadro recebidos, na ordem. A presença (`online` e
+   * `presence`, Fase 3b.1) fica à parte, em `presence`, e o `next` não a vê.
+   */
   events: ServerEvent[];
+  /** Os eventos da presença recebidos, na ordem. */
+  presence: PresenceEvent[];
   /** Mensagens que não passaram no schema (deveria ficar vazio). */
   invalid: string[];
   /** Resolve no fechamento, com o código. */
   closed: Promise<number>;
   /** O próximo evento que ainda não foi lido por `next`. */
   next(timeoutMs?: number): Promise<ServerEvent>;
-  /** Manda `sub` e espera o `ready` (ou o fechamento, que rejeita com o código). */
-  sub(boardId: number): Promise<ServerEvent>;
+  /**
+   * Manda `sub` e espera o `ready` (ou o fechamento, que rejeita com o código).
+   * `cursors` vai no `sub` só quando é passado (sem ele, o `sub` da Fase 3a).
+   */
+  sub(boardId: number, cursors?: boolean): Promise<ServerEvent>;
   send(text: string | Buffer, binary?: boolean): void;
   close(): Promise<number>;
 }
@@ -51,6 +59,7 @@ function clientHeaders(options: ConnectOptions): Record<string, string> {
 export function openSocket(port: number, options: ConnectOptions = {}, path = '/ws'): Promise<TestSocket> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: clientHeaders(options), perMessageDeflate: false });
   const events: ServerEvent[] = [];
+  const presence: PresenceEvent[] = [];
   const invalid: string[] = [];
   let read = 0;
   const waiters: Array<() => void> = [];
@@ -60,7 +69,8 @@ export function openSocket(port: number, options: ConnectOptions = {}, path = '/
     const text = data.toString();
     // O navegador recebe frame binário como Blob, não como texto: para o cliente, é inválido.
     const event = isBinary ? null : parseServerEvent(text);
-    if (event) events.push(event);
+    if (event?.t === 'online' || event?.t === 'presence') presence.push(event);
+    else if (event) events.push(event);
     else invalid.push(isBinary ? `binário: ${text}` : text);
     for (const wake of waiters.splice(0)) wake();
   });
@@ -71,6 +81,7 @@ export function openSocket(port: number, options: ConnectOptions = {}, path = '/
   const socket: TestSocket = {
     ws,
     events,
+    presence,
     invalid,
     closed,
     next(timeoutMs = 2000) {
@@ -92,8 +103,8 @@ export function openSocket(port: number, options: ConnectOptions = {}, path = '/
         check();
       });
     },
-    async sub(boardId) {
-      ws.send(JSON.stringify({ t: 'sub', boardId }));
+    async sub(boardId, cursors) {
+      ws.send(JSON.stringify(cursors === undefined ? { t: 'sub', boardId } : { t: 'sub', boardId, cursors }));
       const nextEvent = socket.next();
       // Se o socket fechar primeiro, o `next` rejeita depois: não pode virar rejeição sem tratamento.
       nextEvent.catch(() => undefined);

@@ -2,7 +2,7 @@ import { useInfo } from '../../api/account';
 import { contactHref } from '../AppFooter';
 
 /** Data desta versão do texto (nunca a data de hoje: o texto muda só quando alguém o revisa). */
-export const PRIVACY_UPDATED_AT = '19 de dezembro de 2026';
+export const PRIVACY_UPDATED_AT = '20 de dezembro de 2026';
 
 /** Os prazos da retenção (os mesmos do server/src/retention.ts e da sessão). */
 export const RETENTION_ROWS: ReadonlyArray<readonly [string, string]> = Object.freeze([
@@ -16,6 +16,10 @@ export const RETENTION_ROWS: ReadonlyArray<readonly [string, string]> = Object.f
   ['Bloqueio de novo convite (depois de recusar ou sair)', '30 dias.'],
   ['Registro de auditoria (quem fez o quê, sem conteúdo)', '180 dias. Depois, é apagado.'],
   ['Endereço IP e identificador da conta Google (só na memória, para limitar abusos)', 'Até 24 horas.'],
+  [
+    'Presença num quadro de grupo (que você está nele, o ponteiro e o arraste)',
+    'Só enquanto o quadro está aberto, na memória do servidor. Não é gravada.',
+  ],
   ['Cópia de segurança (backup)', 'O que foi apagado some também do backup em até 10 dias.'],
 ]);
 
@@ -63,13 +67,20 @@ export function PrivacyPage() {
               Seu endereço IP e um identificador da sua conta Google, só na memória do servidor e por até 24 horas, para
               limitar abusos (como contas criadas em série).
             </li>
+            <li>
+              Enquanto você está com um quadro de grupo aberto: que você está nele e, no computador, onde está o seu
+              ponteiro e qual tarefa você está arrastando. Isso fica só na memória do servidor e não é gravado.
+            </li>
           </ul>
           <p>Esta versão não se conecta à sua agenda.</p>
         </section>
 
         <section>
           <h2>Para que usamos</h2>
-          <p>Só para mostrar seus quadros e os grupos de que você participa. Nada de anúncio, venda de dados ou perfil.</p>
+          <p>
+            Só para mostrar seus quadros, os grupos de que você participa e quem está junto com você num quadro de grupo.
+            Nada de anúncio, venda de dados ou perfil.
+          </p>
         </section>
 
         <section>
@@ -80,6 +91,11 @@ export function PrivacyPage() {
             <li>
               Seu e-mail, nome de usuário, situação da conta e último acesso: só o administrador, na lista de contas. O
               administrador não vê suas tarefas nem seus quadros.
+            </li>
+            <li>
+              Que você está com um quadro de grupo aberto e, no computador, o seu ponteiro e a tarefa que você arrasta: os
+              outros membros do grupo que estiverem com o mesmo quadro aberto na mesma hora. Com isso, eles podem notar a
+              que horas você abre o quadro. No seu quadro pessoal, ninguém vê nada disso, e sair do grupo encerra isso.
             </li>
             <li>O login usa o Google, que fica sabendo que você entrou neste app.</li>
           </ul>

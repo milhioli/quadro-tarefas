@@ -14,13 +14,16 @@
  * a foto vale, mas o próximo evento refaz o GET.
  */
 
-import { applyPositions, type ServerEvent, type Task } from '@quadro/shared';
+import { applyPositions, type BoardTaskEvent, type ServerEvent, type Task } from '@quadro/shared';
 import type { BoardSnapshot } from '../api/client';
 
 export type { BoardSnapshot };
 
-/** Eventos que mexem nas tarefas, mais o `ready` da assinatura. O `members.changed` é do hook. */
-export type BoardSyncEvent = Exclude<ServerEvent, { t: 'members.changed' }>;
+/**
+ * Eventos que mexem nas tarefas, mais o `ready` da assinatura. O `members.changed`
+ * é do hook; a presença (`online`, `presence`) nunca entra no cache das tarefas.
+ */
+export type BoardSyncEvent = BoardTaskEvent | Extract<ServerEvent, { t: 'ready' }>;
 
 export type EventResult =
   | { action: 'apply'; snapshot: BoardSnapshot }

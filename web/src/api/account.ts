@@ -125,9 +125,14 @@ export function useDeleteBoard(boardId: number) {
 
 // ---------- Membros ----------
 
-export function useMembers(boardId: number) {
+/** `enabled: false` não busca (a presença só precisa da lista quando há alguém online). */
+export function useMembers(boardId: number, { enabled = true }: { enabled?: boolean } = {}) {
   const api = useApi();
-  return useQuery<Member[], ApiError>({ queryKey: membersKey(boardId), queryFn: () => api.listMembers(boardId) });
+  return useQuery<Member[], ApiError>({
+    queryKey: membersKey(boardId),
+    queryFn: () => api.listMembers(boardId),
+    enabled,
+  });
 }
 
 export function useInviteMember(boardId: number) {

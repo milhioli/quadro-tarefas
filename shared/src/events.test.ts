@@ -2,19 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { DAY_COUNT } from './days';
 import {
   BOARD_VERSION_HEADER,
+  PRESENCE_MAX_USERS,
   WS_CLOSE,
   WS_MAX_CLIENT_MESSAGE_BYTES,
   WS_PATH,
   clientMessageSchema,
+  cursorPointSchema,
+  dragStateSchema,
   parseBoardVersion,
   parseClientMessage,
   parseServerEvent,
   positionChangeSchema,
+  roundFraction,
   serverEventSchema,
   taskSchema,
 } from './events';
 import { emptyDoc } from './richDoc';
 import { TITLE_MAX_LENGTH, type Task } from './schemas';
+import { SLOT_COUNT } from './slots';
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -37,7 +42,23 @@ describe('constantes do tempo real', () => {
   it('fixa o caminho, o header e o tamanho máximo da mensagem', () => {
     expect(WS_PATH).toBe('/ws');
     expect(BOARD_VERSION_HEADER).toBe('X-Quadro-Board-Version');
-    expect(WS_MAX_CLIENT_MESSAGE_BYTES).toBe(1024);
+    expect(WS_MAX_CLIENT_MESSAGE_BYTES).toBe(256);
+    expect(PRESENCE_MAX_USERS).toBe(200);
+  });
+
+  it('a maior mensagem válida do cliente cabe com folga no limite', () => {
+    const biggest = [
+      { t: 'sub', boardId: Number.MAX_SAFE_INTEGER, cursors: false },
+      { t: 'cursor', at: { day: DAY_COUNT - 1, slot: SLOT_COUNT - 1, fx: 0.99, fy: 0.99 } },
+      { t: 'drag', drag: { taskId: Number.MAX_SAFE_INTEGER, over: { day: DAY_COUNT - 1, slot: SLOT_COUNT - 1 } } },
+    ];
+    for (const message of biggest) {
+      expect(clientMessageSchema.safeParse(message).success, message.t).toBe(true);
+      // Só ASCII: o tamanho do texto é o número de bytes.
+      const text = JSON.stringify(message);
+      expect(/^[\x20-\x7e]*$/.test(text), message.t).toBe(true);
+      expect(text.length, message.t).toBeLessThan(WS_MAX_CLIENT_MESSAGE_BYTES / 2);
+    }
   });
 
   it('tem códigos de fechamento distintos, com os do app na faixa 4000–4999', () => {
@@ -61,9 +82,30 @@ describe('constantes do tempo real', () => {
 });
 
 describe('clientMessageSchema e parseClientMessage', () => {
-  it('aceita só o sub com um id de quadro', () => {
+  it('aceita o sub com um id de quadro, com ou sem o pedido de cursores', () => {
+    // O sub da Fase 3a (sem `cursors`) continua valendo.
     expect(parseClientMessage('{"t":"sub","boardId":12}')).toEqual({ t: 'sub', boardId: 12 });
     expect(clientMessageSchema.safeParse({ t: 'sub', boardId: 1 }).success).toBe(true);
+    expect(parseClientMessage('{"t":"sub","boardId":12,"cursors":true}')).toEqual({
+      t: 'sub',
+      boardId: 12,
+      cursors: true,
+    });
+    expect(parseClientMessage('{"t":"sub","boardId":12,"cursors":false}')).toEqual({
+      t: 'sub',
+      boardId: 12,
+      cursors: false,
+    });
+  });
+
+  it('recusa um sub com cursors que não é booleano', () => {
+    for (const raw of [
+      '{"t":"sub","boardId":12,"cursors":1}',
+      '{"t":"sub","boardId":12,"cursors":"true"}',
+      '{"t":"sub","boardId":12,"cursors":null}',
+    ]) {
+      expect(parseClientMessage(raw), raw).toBeNull();
+    }
   });
 
   it('recusa campo a mais, tipo errado, id inválido e outras mensagens', () => {
@@ -77,6 +119,8 @@ describe('clientMessageSchema e parseClientMessage', () => {
       '{"t":"sub"}',
       '{"t":"unsub","boardId":12}',
       '{"t":"cursor","day":1,"slot":2}',
+      '{"t":"cursor"}',
+      '{"t":"drag"}',
       '{"boardId":12}',
       '[{"t":"sub","boardId":12}]',
       '"sub"',
@@ -94,6 +138,125 @@ describe('clientMessageSchema e parseClientMessage', () => {
 
   it('não se deixa enganar por __proto__', () => {
     expect(parseClientMessage('{"t":"sub","boardId":1,"__proto__":{"admin":true}}')).toBeNull();
+    expect(parseClientMessage('{"t":"cursor","at":null,"__proto__":{"userId":9}}')).toBeNull();
+    expect(
+      parseClientMessage('{"t":"cursor","at":{"day":1,"slot":2,"fx":0,"fy":0,"__proto__":{"userId":9}}}'),
+    ).toBeNull();
+    expect(parseClientMessage('{"t":"drag","drag":{"taskId":1,"over":null,"__proto__":{"x":1}}}')).toBeNull();
+  });
+});
+
+describe('mensagens de presença do cliente', () => {
+  it('aceita o cursor numa célula, com a posição dentro dela, e o cursor nulo', () => {
+    expect(parseClientMessage('{"t":"cursor","at":{"day":2,"slot":5,"fx":0.25,"fy":1}}')).toEqual({
+      t: 'cursor',
+      at: { day: 2, slot: 5, fx: 0.25, fy: 1 },
+    });
+    expect(parseClientMessage('{"t":"cursor","at":null}')).toEqual({ t: 'cursor', at: null });
+    // Os cantos da grade, inclusive sábado e domingo e o último horário.
+    for (const at of [
+      { day: 0, slot: 0, fx: 0, fy: 0 },
+      { day: DAY_COUNT - 1, slot: SLOT_COUNT - 1, fx: 1, fy: 1 },
+      { day: 5, slot: 0, fx: 0.5, fy: 0.5 },
+    ]) {
+      expect(cursorPointSchema.safeParse(at).success, JSON.stringify(at)).toBe(true);
+    }
+  });
+
+  it('aceita o arraste com destino, sem destino e o fim do arraste', () => {
+    expect(parseClientMessage('{"t":"drag","drag":{"taskId":7,"over":{"day":6,"slot":33}}}')).toEqual({
+      t: 'drag',
+      drag: { taskId: 7, over: { day: 6, slot: 33 } },
+    });
+    expect(parseClientMessage('{"t":"drag","drag":{"taskId":7,"over":null}}')).toEqual({
+      t: 'drag',
+      drag: { taskId: 7, over: null },
+    });
+    expect(parseClientMessage('{"t":"drag","drag":null}')).toEqual({ t: 'drag', drag: null });
+  });
+
+  it('recusa identidade vinda do cliente: userId, nome ou cor', () => {
+    for (const raw of [
+      '{"t":"cursor","at":null,"userId":9}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":0,"fy":0},"name":"Bia"}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":0,"fy":0,"userId":9}}',
+      '{"t":"drag","drag":null,"userId":9}',
+      '{"t":"drag","drag":{"taskId":1,"over":null,"color":"azul"}}',
+      '{"t":"sub","boardId":1,"userId":9}',
+    ]) {
+      expect(parseClientMessage(raw), raw).toBeNull();
+    }
+  });
+
+  it('recusa posição fora de 0 a 1, NaN e Infinity (1e999 vira Infinity no JSON.parse)', () => {
+    expect(JSON.parse('1e999')).toBe(Infinity);
+    for (const raw of [
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":1e999,"fy":0}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":0,"fy":-1e999}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":1.01,"fy":0}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":-0.01,"fy":0}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":"0.5","fy":0}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":null,"fy":0}}',
+      '{"t":"cursor","at":{"day":1,"slot":2,"fx":0}}',
+    ]) {
+      expect(parseClientMessage(raw), raw).toBeNull();
+    }
+    expect(cursorPointSchema.safeParse({ day: 1, slot: 2, fx: Number.NaN, fy: 0 }).success).toBe(false);
+    expect(cursorPointSchema.safeParse({ day: 1, slot: 2, fx: Infinity, fy: 0 }).success).toBe(false);
+  });
+
+  it('recusa dia e horário fora da grade', () => {
+    const outside = [
+      { day: DAY_COUNT, slot: 0 },
+      { day: -1, slot: 0 },
+      { day: 1.5, slot: 0 },
+      { day: 0, slot: SLOT_COUNT },
+      { day: 0, slot: -1 },
+      { day: 0, slot: 2.5 },
+      { day: '1', slot: 0 },
+    ];
+    for (const cell of outside) {
+      const label = JSON.stringify(cell);
+      expect(cursorPointSchema.safeParse({ ...cell, fx: 0, fy: 0 }).success, label).toBe(false);
+      expect(dragStateSchema.safeParse({ taskId: 1, over: cell }).success, label).toBe(false);
+      expect(clientMessageSchema.safeParse({ t: 'cursor', at: { ...cell, fx: 0, fy: 0 } }).success, label).toBe(false);
+    }
+  });
+
+  it('recusa arraste com id de tarefa inválido, destino incompleto ou campo a mais', () => {
+    for (const drag of [
+      { taskId: 0, over: null },
+      { taskId: -1, over: null },
+      { taskId: 1.5, over: null },
+      { taskId: '7', over: null },
+      { taskId: Number.MAX_SAFE_INTEGER + 2, over: null },
+      { taskId: 7 },
+      { over: null },
+      { taskId: 7, over: { day: 1 } },
+      { taskId: 7, over: { day: 1, slot: 2, fx: 0 } },
+      { taskId: 7, over: null, boardId: 3 },
+    ]) {
+      expect(clientMessageSchema.safeParse({ t: 'drag', drag }).success, JSON.stringify(drag)).toBe(false);
+    }
+  });
+});
+
+describe('roundFraction', () => {
+  it('arredonda a 0,01 e prende entre 0 e 1', () => {
+    expect(roundFraction(0.123)).toBe(0.12);
+    expect(roundFraction(0.125)).toBe(0.13);
+    expect(roundFraction(0.999)).toBe(1);
+    expect(roundFraction(0)).toBe(0);
+    expect(roundFraction(1)).toBe(1);
+    expect(roundFraction(-0.4)).toBe(0);
+    expect(roundFraction(1.7)).toBe(1);
+  });
+
+  it('o resultado sempre passa no schema da posição', () => {
+    for (const value of [0, 0.004, 0.005, 0.333333, 0.5, 0.995, 0.9999, 1, -3, 7]) {
+      const at = { day: 0, slot: 0, fx: roundFraction(value), fy: roundFraction(value) };
+      expect(cursorPointSchema.safeParse(at).success, String(value)).toBe(true);
+    }
   });
 });
 
@@ -143,6 +306,18 @@ describe('serverEventSchema e parseServerEvent', () => {
       version: 7,
     },
     { t: 'members.changed', boardId: 3 },
+    { t: 'online', boardId: 3, userIds: [] },
+    { t: 'online', boardId: 3, userIds: [4, 9] },
+    {
+      t: 'presence',
+      boardId: 3,
+      users: [
+        { userId: 4, cursor: { day: 6, slot: 33, fx: 0.5, fy: 0.25 }, drag: null },
+        { userId: 9, cursor: null, drag: { taskId: 7, over: { day: 2, slot: 0 } } },
+        { userId: 11, cursor: null, drag: { taskId: 7, over: null } },
+        { userId: 12, cursor: null, drag: null },
+      ],
+    },
   ];
 
   it('aceita cada evento do protocolo', () => {
@@ -161,6 +336,35 @@ describe('serverEventSchema e parseServerEvent', () => {
     expect(serverEventSchema.safeParse({ t: 'positions', boardId: 3, changes: [], version: 2 }).success).toBe(false);
     expect(serverEventSchema.safeParse({ t: 'board.version', boardId: 3, version: 2 }).success).toBe(false);
     expect(parseServerEvent('não é json')).toBeNull();
+  });
+
+  it('recusa presença sem boardId, com versão, com campo a mais ou acima do teto de pessoas', () => {
+    const user = { userId: 4, cursor: null, drag: null };
+    expect(serverEventSchema.safeParse({ t: 'online', userIds: [4] }).success).toBe(false);
+    expect(serverEventSchema.safeParse({ t: 'online', boardId: 3, userIds: [4], version: 2 }).success).toBe(false);
+    expect(serverEventSchema.safeParse({ t: 'online', boardId: 3, userIds: [0] }).success).toBe(false);
+    expect(serverEventSchema.safeParse({ t: 'online', boardId: 3, userIds: ['4'] }).success).toBe(false);
+    expect(serverEventSchema.safeParse({ t: 'presence', users: [user] }).success).toBe(false);
+    expect(serverEventSchema.safeParse({ t: 'presence', boardId: 3, users: [{ ...user, name: 'Bia' }] }).success).toBe(
+      false,
+    );
+    expect(serverEventSchema.safeParse({ t: 'presence', boardId: 3, users: [{ userId: 4, cursor: null }] }).success).toBe(
+      false,
+    );
+    expect(
+      serverEventSchema.safeParse({
+        t: 'presence',
+        boardId: 3,
+        users: [{ userId: 4, cursor: { day: 1, slot: 2, fx: 2, fy: 0 }, drag: null }],
+      }).success,
+    ).toBe(false);
+
+    const ids = Array.from({ length: PRESENCE_MAX_USERS }, (_, i) => i + 1);
+    expect(serverEventSchema.safeParse({ t: 'online', boardId: 3, userIds: ids }).success).toBe(true);
+    expect(serverEventSchema.safeParse({ t: 'online', boardId: 3, userIds: [...ids, 999] }).success).toBe(false);
+    const users = ids.map((userId) => ({ userId, cursor: null, drag: null }));
+    expect(serverEventSchema.safeParse({ t: 'presence', boardId: 3, users }).success).toBe(true);
+    expect(serverEventSchema.safeParse({ t: 'presence', boardId: 3, users: [...users, user] }).success).toBe(false);
   });
 });
 
