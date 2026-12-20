@@ -348,3 +348,60 @@ function deep(levels: number): unknown {
   for (let i = 0; i < levels; i++) node = { type: 'blockquote', content: [node] };
   return { type: 'doc', content: [node] };
 }
+
+describe('X-Quadro-Board-Version', () => {
+  const versionOf = (res: { headers: Record<string, unknown> }) => res.headers['x-quadro-board-version'];
+
+  it('a lista e as 5 mutações devolvem a versão do quadro, e cada mutação sobe 1', async () => {
+    const list = await t.request('GET', '/api/boards/1/tasks');
+    const start = Number(versionOf(list));
+    expect(versionOf(list)).toMatch(/^\d+$/);
+
+    const created = await t.request('POST', '/api/boards/1/tasks', { title: 'A' });
+    expect(versionOf(created)).toBe(String(start + 1));
+    const task = created.json() as Task;
+
+    const patched = await t.request('PATCH', `/api/tasks/${task.id}`, { title: 'A2' });
+    expect(versionOf(patched)).toBe(String(start + 2));
+
+    const moved = await t.request('PUT', `/api/tasks/${task.id}/position`, { to: { kind: 'cell', day: 0, slot: 0 } });
+    expect(versionOf(moved)).toBe(String(start + 3));
+
+    const reset = await t.request('POST', '/api/boards/1/reset');
+    expect(versionOf(reset)).toBe(String(start + 4));
+
+    const removed = await t.request('DELETE', `/api/tasks/${task.id}`);
+    expect(removed.statusCode).toBe(204);
+    expect(versionOf(removed)).toBe(String(start + 5));
+
+    expect(versionOf(await t.request('GET', '/api/boards/1/tasks'))).toBe(String(start + 5));
+  });
+
+  it('o que não muda nada devolve a versão atual, sem subir', async () => {
+    const task = await create('A', { position: { kind: 'cell', day: 1, slot: 1 } });
+    const now = Number(versionOf(await t.request('GET', '/api/boards/1/tasks')));
+    const same = await t.request('PUT', `/api/tasks/${task.id}/position`, { to: { kind: 'cell', day: 1, slot: 1 } });
+    expect(versionOf(same)).toBe(String(now));
+    await t.request('POST', '/api/boards/1/reset');
+    const again = await t.request('POST', '/api/boards/1/reset');
+    expect(again.json()).toMatchObject({ moved: 0 });
+    expect(versionOf(again)).toBe(String(now + 1));
+  });
+
+  it('resposta de erro não leva o header', async () => {
+    const a = await create('A', { position: { kind: 'cell', day: 0, slot: 0 } });
+    const b = await create('B');
+    const responses = [
+      await t.request('POST', '/api/boards/1/tasks', { title: 'C', position: { kind: 'cell', day: 0, slot: 0 } }),
+      await t.request('PATCH', `/api/tasks/${b.id}`, { position: { kind: 'cell', day: 0, slot: 0 } }),
+      await t.request('PATCH', `/api/tasks/${a.id}`, { span: 40 }),
+      await t.request('PATCH', '/api/tasks/99999', { title: 'X' }),
+      await t.request('DELETE', '/api/tasks/99999'),
+      await t.request('PUT', '/api/tasks/99999/position', { to: { kind: 'deck' } }),
+      await t.request('GET', '/api/boards/99999/tasks'),
+      await t.request('POST', '/api/boards/99999/reset'),
+    ];
+    expect(responses.map((res) => res.statusCode)).toEqual([409, 409, 400, 404, 404, 404, 404, 404]);
+    for (const res of responses) expect(versionOf(res)).toBeUndefined();
+  });
+});

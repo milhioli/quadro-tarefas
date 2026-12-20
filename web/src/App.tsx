@@ -15,6 +15,7 @@ import {
 import type { Task } from '@quadro/shared';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { describeError } from './api/client';
+import { useBoardId } from './api/BoardContext';
 import { useCalendarEvents, useMoveTask, useResetBoard, useResizeTask, useTasks } from './api/queries';
 import { Board } from './components/Board';
 import { CalendarHeader } from './components/CalendarHeader';
@@ -36,6 +37,8 @@ import {
 } from './lib/dnd';
 import { useMediaQuery, MOBILE_QUERY } from './lib/useMediaQuery';
 import { useToday } from './lib/useToday';
+import { ConnectionNotice } from './realtime/ConnectionNotice';
+import { useBoardSocket } from './realtime/useBoardSocket';
 
 export const NOTICE_TIMEOUT_MS = 5000;
 
@@ -94,6 +97,9 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
   // Celular: agenda por toque. Desktop: deck + quadro com arraste.
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const tasksQuery = useTasks();
+  // Tempo real: o que outra pessoa faz no quadro chega por aqui, sem recarregar.
+  // O status vai só para o aviso: mudar de status não redesenha o App.
+  const socketStatus = useBoardSocket(useBoardId());
   const moveTask = useMoveTask();
   const resizeTask = useResizeTask();
   const resetBoard = useResetBoard();
@@ -242,7 +248,10 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
     <div className="app">
       {/* Uma linha só: menu e quadro, o calendário lado a lado e as ações. */}
       <header className="app-header">
-        {headerLead ? <div className="app-header__lead">{headerLead}</div> : null}
+        <div className="app-header__lead">
+          {headerLead}
+          <ConnectionNotice status={socketStatus} />
+        </div>
         <CalendarHeader today={today} calendarError={calendarError} />
         <div className="app-header__actions">
           <button type="button" className="button button--primary" onClick={() => setModal({ kind: 'create' })}>

@@ -50,14 +50,48 @@ export function clearSessionCookie(reply: FastifyReply, cookie: SessionCookie): 
   reply.clearCookie(cookie.name, { httpOnly: true, sameSite: 'lax', secure: cookie.secure, path: '/' });
 }
 
-export interface SessionDeps {
+export interface SessionResolverDeps {
   sessions: SessionRepository;
   users: UserRepository;
-  cookie: SessionCookie;
   /** Só no entrypoint de E2E: aceita contas `dev:`. No servidor normal, a sessão delas é ignorada (401). */
   allowDevUsers: boolean;
   /** Para o último acesso da conta (renovado no máximo uma vez por hora). */
   now: Now;
+}
+
+export interface SessionDeps extends SessionResolverDeps {
+  cookie: SessionCookie;
+}
+
+/**
+ * A conta da sessão do token (só ativa; conta `dev:` só com allowDevUsers), ou
+ * null. É o mesmo caminho para o HTTP e para o upgrade do WebSocket: renova o
+ * prazo da sessão e o último acesso da conta (reconectar conta como uso).
+ */
+export function resolveSessionUser(deps: SessionResolverDeps, token: string): UserRecord | null {
+  const userId = deps.sessions.resolve(token);
+  if (userId === null) return null;
+  const user = deps.users.get(userId);
+  // Conta que sumiu ou foi desativada: a sessão acaba aqui, não fica sendo renovada.
+  if (!user || user.status !== 'active') {
+    deps.sessions.delete(token);
+    return null;
+  }
+  if (isDevUser(user) && !deps.allowDevUsers) return null;
+  if (deps.now().getTime() - Date.parse(user.lastSeenAt) >= SESSION_TOUCH_MS) deps.users.touch(user.id);
+  return user;
+}
+
+/**
+ * A conexão de tempo real ainda pode ficar aberta? Só lê (não renova nada):
+ * a sessão vale e é da pessoa, a conta está ativa, tem perfil e, fora do E2E,
+ * não é `dev:`.
+ */
+export function isSessionStillValid(deps: SessionResolverDeps, tokenHash: string, userId: number): boolean {
+  if (!deps.sessions.isValid(tokenHash, userId)) return false;
+  const user = deps.users.get(userId);
+  if (!user || user.status !== 'active' || !hasProfile(user)) return false;
+  return deps.allowDevUsers || !isDevUser(user);
 }
 
 /**
@@ -73,16 +107,8 @@ export function registerSession(app: FastifyInstance, deps: SessionDeps): void {
   app.addHook('onRequest', async (request) => {
     const token = request.cookies[deps.cookie.name];
     if (!token) return;
-    const userId = deps.sessions.resolve(token);
-    if (userId === null) return;
-    const user = deps.users.get(userId);
-    // Conta que sumiu ou foi desativada: a sessão acaba aqui, não fica sendo renovada.
-    if (!user || user.status !== 'active') {
-      deps.sessions.delete(token);
-      return;
-    }
-    if (isDevUser(user) && !deps.allowDevUsers) return;
-    if (deps.now().getTime() - Date.parse(user.lastSeenAt) >= SESSION_TOUCH_MS) deps.users.touch(user.id);
+    const user = resolveSessionUser(deps, token);
+    if (!user) return;
     request.user = user;
     request.sessionToken = token;
   });

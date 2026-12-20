@@ -1,5 +1,5 @@
-import type { BoardSummary } from '@quadro/shared';
-import { screen, waitFor, within } from '@testing-library/react';
+import { WS_CLOSE, type BoardSummary } from '@quadro/shared';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Shell, type ShellProps } from './Shell';
@@ -8,6 +8,7 @@ import { LOGGED_OUT, tasksKey } from './api/queries';
 import { BOARD_STORAGE_KEY } from './lib/boardChoice';
 import { fixedClock } from './lib/clock';
 import { PERSONAL_BOARD, createFakeApi, makeTask, type FakeApi } from './test/fakeApi';
+import { createFakeSocketServer } from './test/fakeSocket';
 import { renderWithProviders } from './test/render';
 
 // Sexta-feira, 13/11/2026, meio-dia local.
@@ -156,6 +157,33 @@ describe('Shell: logado', () => {
     window.localStorage.setItem(BOARD_STORAGE_KEY, '77');
     renderShell(withBoards());
     expect(await screen.findByRole('button', { name: /Tarefa pessoal/ })).toBeInTheDocument();
+    // O id que não está mais na lista é esquecido.
+    await waitFor(() => expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull());
+  });
+
+  it('removida do grupo (4003 no tempo real): o grupo some na hora e abre o "Meu quadro"', async () => {
+    window.localStorage.setItem(BOARD_STORAGE_KEY, '9');
+    const api = withBoards();
+    const server = createFakeSocketServer();
+    const { queryClient } = renderWithProviders(<Shell clock={clock} />, { api, boardId: null, connect: server.connect });
+    await screen.findByRole('button', { name: /Tarefa do grupo/ });
+    act(() => server.last().open());
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 9 }]);
+
+    const groupReads = () => api.calls.filter((c) => c.method === 'listTasks' && c.args[0] === 9).length;
+    const readsBefore = groupReads();
+    api.setBoards([PERSONAL_BOARD]);
+    act(() => server.last().serverClose(WS_CLOSE.REMOVED));
+    expect(await screen.findByRole('button', { name: /Tarefa pessoal/ })).toBeInTheDocument();
+    expect(boardTitle()).toHaveTextContent('Meu quadro');
+    expect(screen.queryByText('Tarefa do grupo')).not.toBeInTheDocument();
+    expect(queryClient.getQueryData(tasksKey(9))).toBeUndefined();
+    // Nenhum GET do quadro perdido (no servidor real, seria um 404 no console).
+    expect(groupReads()).toBe(readsBefore);
+    await waitFor(() => expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull());
+    // A conexão nova é a do quadro pessoal.
+    act(() => server.last().open());
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1 }]);
   });
 
   it('Sair volta para o login, zera o cache e esquece o quadro', async () => {
@@ -167,6 +195,35 @@ describe('Shell: logado', () => {
     expect(await screen.findByRole('link', { name: 'Entrar com Google' })).toBeInTheDocument();
     expect(queryClient.getQueryData(tasksKey(9))).toBeUndefined();
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull();
+  });
+
+  it('Sair com o tempo real: o 4001 chega antes da resposta do logout, e a entrada não trava em "Carregando…"', async () => {
+    window.localStorage.setItem(BOARD_STORAGE_KEY, '9');
+    const api = withBoards();
+    const server = createFakeSocketServer();
+    const { user } = renderWithProviders(<Shell clock={clock} />, { api, boardId: null, connect: server.connect });
+    await screen.findByRole('button', { name: /Tarefa do grupo/ });
+    act(() => server.last().open());
+    const reads = api.calls.filter((c) => c.method === 'listTasks').length;
+    const logout = api.holdNext('logout');
+    const methods = api.holdNext('getAuthMethods');
+
+    const panel = await openMenu(user);
+    await user.click(within(panel).getByRole('button', { name: 'Sair' }));
+    // O servidor apaga a sessão e fecha o socket antes de a resposta do logout chegar.
+    api.setMe(LOGGED_OUT);
+    act(() => server.last().serverClose(WS_CLOSE.SESSION_ENDED));
+    expect(await screen.findByText('Carregando…')).toBeInTheDocument();
+
+    // A resposta do logout chega com a busca da tela de entrada em andamento (o onSuccess esquece o quadro).
+    expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe('9');
+    logout.release();
+    await waitFor(() => expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull());
+    methods.release();
+    expect(await screen.findByRole('link', { name: 'Entrar com Google' })).toBeInTheDocument();
+    expect(screen.queryByText('Carregando…')).not.toBeInTheDocument();
+    // O quadro não foi buscado de novo depois de a sessão acabar (no servidor, seria um 401).
+    expect(api.calls.filter((c) => c.method === 'listTasks')).toHaveLength(reads);
   });
 
   it('um 401 no meio do uso volta para o login', async () => {

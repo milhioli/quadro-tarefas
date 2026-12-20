@@ -184,6 +184,7 @@ describe('startE2eServer', () => {
       const page = await app.inject({ method: 'GET', url: '/', headers: { host: `127.0.0.1:${port}` } });
       expect(page.statusCode).toBe(200);
       expect(page.headers['content-security-policy']).toContain("style-src 'self'");
+      expect(page.headers['content-security-policy']).toContain(`connect-src 'self' ws://127.0.0.1:${port};`);
     } finally {
       await app.close();
     }

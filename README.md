@@ -4,6 +4,7 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
 
 - **Contas:** cada pessoa entra com Google e escolhe um nome de usuário. O sistema acrescenta um número, e o resultado (ex.: `ana_07`) é o nome pelo qual os outros a encontram.
 - **Quadros:** cada conta tem o seu quadro pessoal. Um **grupo** tem um quadro compartilhado: quem criou convida pelo nome de usuário, e a pessoa aceita ou recusa.
+- **Tempo real:** o que uma pessoa faz num quadro aparece para as outras sem recarregar. Se a conexão cair, o cabeçalho mostra "Reconectando…", e o quadro se acerta sozinho quando ela volta. Quem é removido de um grupo deixa de ver o quadro na hora.
 - **Menu lateral:** fica fechado e abre pelo botão **Menu** do cabeçalho. Em cima, a seção **Quadros** tem um botão para cada quadro, além de "Novo grupo", "Pessoas do grupo" e os convites. Embaixo fica a conta: "Minha conta", "Contas" (admin) e "Sair". Quando há convite, o botão **Menu** mostra quantos.
 - **Cabeçalho** numa linha só: o menu, o nome do quadro aberto, o calendário e as ações.
 - **Deck** à esquerda com as tarefas ainda não agendadas. Ele pode ser **recolhido**: vira um ícone de caixa de entrada à esquerda do quadro, que ganha a largura. Soltar uma tarefa no ícone devolve a tarefa ao deck.
@@ -100,7 +101,7 @@ Em telas de até 768 px, o quadro com arraste dá lugar a uma **agenda por toque
 - **Dia completo:** as 34 faixas do dia. Tocar em "+ livre" abre "Nova tarefa" já com aquele horário.
 - **Semana:** os sete dias em lista.
 
-As tarefas sem horário ficam em "Sem horário", no fim. Para agendar ou mudar o horário, toque na tarefa e use o campo **Quando**.
+As tarefas sem horário ficam em "Sem horário", no fim. Para agendar ou mudar o horário, toque na tarefa e use o campo **Quando**. Quando outra pessoa muda o quadro, as tarefas deslizam até o lugar novo (sem animação se o celular pedir menos movimento).
 
 **Como abrir no celular (no desenvolvimento):** o `npm run dev` só aceita conexões da própria máquina (`127.0.0.1`). Ele não tem HTTPS nem as proteções da rede, que só existem no pacote de deploy. Por isso, abrir pelo Wi-Fi continua proibido. Há duas formas:
 
@@ -172,7 +173,8 @@ Enquanto não há VPS nem domínio, o app pode rodar num Mac, no mesmo modo púb
 
 ```
 shared/   regras puras e validação (slots, dias, cores, schemas zod, movimentos, whitelist do conteúdo rico)
-server/   API Fastify + SQLite (node:sqlite), guard de Host/Origin, login e sessão, rotas e repositórios
+server/   API Fastify + SQLite (node:sqlite), guard de Host/Origin, login e sessão, rotas e repositórios;
+          server/src/realtime/: o WebSocket do tempo real (/ws), o registro das conexões e o hub por quadro
 web/      React + Vite: login, quadros e grupos, deck, quadro, calendário, modal da tarefa e editor TipTap
 deploy/   Dockerfile, compose (Caddy, app e Litestream), Caddyfile e configs do Litestream;
           deploy/casa/: modelos da versão de casa (Mac + Tailscale)
@@ -196,6 +198,14 @@ No desenvolvimento, o app roda **só em `127.0.0.1`**. Publicado, ele roda **atr
   - A sessão vence com 30 dias sem uso ou 90 dias no total. Conta desativada perde o acesso na hora.
   - Toda rota exige sessão, menos uma lista fechada que é conferida em teste.
 - **Acesso aos quadros:** é decidido no servidor, pela lista de membros. A tarefa de um quadro que não é seu responde 404, igual a uma que não existe.
+- **Tempo real (`/ws`):**
+  - O WebSocket só entrega eventos. Toda mudança continua pela API, com as mesmas regras.
+  - O upgrade confere o `Host` e a `Origin` exata **antes** de ler o cookie, e depois a sessão, os limites de taxa e os tetos de conexões (por sessão, por pessoa, por IP e no total).
+  - É o único caminho de upgrade do servidor: qualquer outro responde 404.
+  - A mensagem do cliente tem no máximo 1 KiB e só serve para assinar um quadro, com a mesma checagem de membro da API.
+  - Sair do grupo, ser removido, apagar o quadro, sair da conta, desativar e apagar a conta fecham as conexões na hora. A cada 30 s, o servidor também confere de novo a sessão e o vínculo com o quadro.
+  - Um cliente que não lê é derrubado quando a fila de saída dele passa de 1 MiB, para não prender a memória do servidor.
+  - O log do WebSocket guarda só o status e o código de fechamento: nunca IP, cookie, `Origin`, quadro ou headers.
 - **Horário ocupado:** criar ou editar com `position` numa célula ocupada responde 409 dentro de uma transação, e nada é gravado. Só o arraste (`PUT /position`) troca as tarefas.
 - **Guard da API:**
   - O `Host` é conferido por igualdade (contra DNS rebinding).
@@ -204,7 +214,7 @@ No desenvolvimento, o app roda **só em `127.0.0.1`**. Publicado, ele roda **atr
   - Toda mutação exige o header `X-Quadro-Client: 1`, o que força preflight e bloqueia CSRF.
 - **CORS:** está desligado no Vite e não existe na API.
 - **Headers:** a API e o Vite respondem com `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e CSP com `frame-ancestors 'none'`.
-  - No deploy, o HTML recebe uma CSP estrita (`default-src 'self'`, sem nada inline), e toda resposta leva COOP e CORP `same-origin`.
+  - No deploy, o HTML recebe uma CSP estrita (`default-src 'self'`, sem nada inline, e o `connect-src` só com o WebSocket do próprio endereço, montado a partir do `APP_ORIGIN`), e toda resposta leva COOP e CORP `same-origin`.
   - O HSTS vem do Caddy.
 - **Conteúdo rico:**
   - É gravado como JSON do ProseMirror validado por uma whitelist estrita de nós, marcas e atributos, com profundidade máxima de 32 e corpo de até 256 KiB.

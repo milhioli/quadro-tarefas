@@ -57,12 +57,39 @@ describe('deleteAccount', () => {
     createTaskStore(temp.db, now).forBoard(solo.id, ana).create({ title: 'Some junto' });
     const before = (one('SELECT version FROM boards WHERE id = ?', shared.id) as { version: number }).version;
 
-    expect(accounts.deleteAccount(ana)).toEqual({ transferred: [shared.id], deleted: [solo.id] });
+    expect(accounts.deleteAccount(ana)).toEqual({ transferred: [shared.id], deleted: [solo.id], membersChanged: [shared.id] });
     expect(role(shared.id, bia)).toBe('owner');
     expect(role(shared.id, cris)).toBe('editor');
-    expect((one('SELECT version FROM boards WHERE id = ?', shared.id) as { version: number }).version).toBe(before + 1);
+    // O `version` conta só as tarefas: a troca de dono não o toca.
+    expect((one('SELECT version FROM boards WHERE id = ?', shared.id) as { version: number }).version).toBe(before);
     expect(count('SELECT COUNT(*) AS n FROM boards WHERE id = ?', solo.id)).toBe(0);
     expect(count('SELECT COUNT(*) AS n FROM tasks WHERE board_id = ?', solo.id)).toBe(0);
+  });
+
+  it('membersChanged: os grupos que continuam e cuja lista de membros mudou, sem os apagados', () => {
+    const ana = person('ana');
+    const bia = person('bia');
+    const cris = person('cris');
+    const dani = person('dani');
+    const biasGroup = boards.createGroup(bia, 'Da Bia');
+    join(biasGroup.id, bia, ana); // editora
+    const crisGroup = boards.createGroup(cris, 'Da Cris');
+    time += 60_000;
+    expect(boards.invite(crisGroup.id, cris, ana)).toBe('created'); // convidada
+    const anasShared = boards.createGroup(ana, 'Da Ana');
+    join(anasShared.id, ana, cris); // passa para a Cris
+    const anasSolo = boards.createGroup(ana, 'Só da Ana');
+    time += 60_000;
+    expect(boards.invite(anasSolo.id, ana, dani)).toBe('created'); // convite dela num grupo que vai ser apagado
+    const untouched = boards.createGroup(dani, 'Da Dani');
+
+    const result = accounts.deleteAccount(ana);
+    expect(result).toEqual({
+      transferred: [anasShared.id],
+      deleted: [anasSolo.id],
+      membersChanged: [biasGroup.id, crisGroup.id, anasShared.id].sort((a, b) => a - b),
+    });
+    expect(result?.membersChanged).not.toContain(untouched.id);
   });
 
   it('na herança, conta ativa vem antes de conta desativada; convidado pendente não herda', () => {

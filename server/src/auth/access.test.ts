@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../http/errors';
 import type { BoardRepository, MembershipRecord } from '../repositories/boardRepository';
-import { requireMember } from './access';
+import { isActiveMember, requireMember } from './access';
 
 function boardsWith(membership: MembershipRecord | null): BoardRepository {
   return { membership: () => membership } as unknown as BoardRepository;
@@ -26,5 +26,15 @@ describe('requireMember', () => {
     expect(statusOf(() => requireMember(boardsWith({ role: 'editor', status: 'active' }), 1, 1))).toBe('ok');
     expect(statusOf(() => requireMember(boardsWith({ role: 'editor', status: 'active' }), 1, 1, 'owner'))).toBe(403);
     expect(statusOf(() => requireMember(boardsWith({ role: 'owner', status: 'active' }), 1, 1, 'owner'))).toBe('ok');
+  });
+});
+
+describe('isActiveMember', () => {
+  it('só o membro ativo passa, com qualquer papel', () => {
+    expect(isActiveMember(null)).toBe(false);
+    expect(isActiveMember(undefined)).toBe(false);
+    expect(isActiveMember({ role: 'editor', status: 'invited' })).toBe(false);
+    expect(isActiveMember({ role: 'editor', status: 'active' })).toBe(true);
+    expect(isActiveMember({ role: 'owner', status: 'active' })).toBe(true);
   });
 });

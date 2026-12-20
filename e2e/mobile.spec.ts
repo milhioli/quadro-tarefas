@@ -1,4 +1,17 @@
-import { boardButton, boardTitle, clientHeaders, createTask, expect, openMenu, sidebar, slotLabel, test } from './fixtures';
+import {
+  boardButton,
+  boardTitle,
+  clientHeaders,
+  createSharedGroup,
+  createTask,
+  expect,
+  openAs,
+  openMenu,
+  sidebar,
+  slotLabel,
+  test,
+  watchRealtime,
+} from './fixtures';
 
 // Roda no projeto "mobile" (Pixel 7, ≤ 768 px): o quadro com arraste dá lugar à agenda por toque.
 
@@ -88,4 +101,35 @@ test('o menu lateral abre por cima da agenda, com alvos de toque de 44 px, e tro
   await expect(sidebar(page)).toBeHidden();
   await expect(boardTitle(page)).toHaveText('Casa');
   await expect(page.getByRole('group', { name: 'Visualização' })).toBeVisible();
+});
+
+test('tempo real: a tarefa que a outra pessoa cria no grupo aparece na agenda sem recarregar', async ({
+  page,
+  request,
+  browser,
+  account,
+}, testInfo) => {
+  if (!account) throw new Error('sem conta');
+  // A Bia (noutro navegador) é dona do grupo e mexe pela API; quem está no celular só olha.
+  const bia = await openAs(browser, testInfo, 'b', { username: 'bia', displayName: 'Bia' });
+  try {
+    const group = await createSharedGroup(bia.context.request, request, account.handle, 'Casa E2E');
+    const realtime = watchRealtime(page);
+    await page.goto('/');
+    await openMenu(page);
+    await boardButton(page, 'Casa E2E').click();
+    await expect(boardTitle(page)).toHaveText('Casa E2E');
+    // Semana: a tarefa aparece qualquer que seja o dia de hoje.
+    await page.getByRole('group', { name: 'Visualização' }).getByRole('button', { name: 'Semana' }).click();
+    await expect.poll(() => realtime.readies(group)).toBe(1);
+
+    await createTask(bia.context.request, { title: 'Feira', position: { kind: 'cell', day: 0, slot: 4 } }, group);
+    await expect(page.getByRole('button', { name: `${slotLabel(4)} Feira` })).toBeVisible();
+    await createTask(bia.context.request, { title: 'Sem hora' }, group);
+    await expect(page.getByRole('region', { name: 'Sem horário (1)' }).getByRole('button', { name: 'Sem hora' })).toBeVisible();
+    expect(realtime.readies(group)).toBe(1);
+    expect(bia.consoleErrors, 'erros no console do navegador da Bia').toEqual([]);
+  } finally {
+    await bia.context.close();
+  }
 });

@@ -1,4 +1,6 @@
+import { WS_CLOSE } from '@quadro/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeRealtimeSocket } from '../test/helpers/fakeRealtimeSocket';
 import { createTempDb, type TempDb } from '../test/helpers/tempDb';
 import { buildApp } from './app';
 import type { Now } from './clock';
@@ -127,12 +129,31 @@ describe('runRetention', () => {
     expect(count('SELECT COUNT(*) AS n FROM users WHERE id = ?', admin.id)).toBe(1);
   });
 
-  it('avisa cada conta apagada (para limpar o que está em memória)', () => {
+  it('avisa cada conta apagada, com o destino dos grupos (para limpar o que está em memória)', () => {
     const pending = person('novo', false);
     time += 8 * DAY;
-    const seen: number[] = [];
-    runRetention(temp.db, now, { ...deps(), onAccountDeleted: (id) => seen.push(id) });
-    expect(seen).toEqual([pending]);
+    const seen: unknown[] = [];
+    runRetention(temp.db, now, { ...deps(), onAccountDeleted: (id, result) => seen.push({ id, result }) });
+    expect(seen).toEqual([{ id: pending, result: { transferred: [], deleted: [], membersChanged: [] } }]);
+  });
+
+  it('avisa os quadros que perderam convites vencidos, uma vez cada; sem convite vencido, não avisa', () => {
+    const ana = person('ana');
+    const bia = person('bia');
+    const cris = person('cris');
+    const boards = createBoardRepository(temp.db, now);
+    const first = boards.createGroup(ana, 'Um');
+    const second = boards.createGroup(cris, 'Dois');
+    boards.invite(first.id, ana, bia);
+    boards.invite(first.id, ana, cris);
+    boards.invite(second.id, cris, bia);
+    const seen: number[][] = [];
+    const runWatching = () => runRetention(temp.db, now, { ...deps(), onMembersChanged: (ids) => seen.push(ids) });
+    expect(runWatching().invites).toBe(0);
+    expect(seen).toEqual([]);
+    time += 31 * DAY;
+    expect(runWatching().invites).toBe(3);
+    expect(seen).toEqual([[first.id, second.id].sort((a, b) => a - b)]);
   });
 });
 
@@ -154,6 +175,38 @@ describe('registerRetention (buildApp com retention)', () => {
       const entry = logs.map((line) => JSON.parse(line) as Record<string, unknown>).find((l) => l.kind === 'retention');
       expect(entry).toMatchObject({ kind: 'retention', status: 'ok', sessions: 1 });
       expect(logs.join('\n')).not.toContain('example.com');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('avisa o tempo real: a conta apagada cai com 4001, o grupo que ficou recebe members.changed', async () => {
+    const ana = person('ana');
+    const bia = person('bia');
+    const boards = createBoardRepository(temp.db, now);
+    const group = boards.createGroup(ana, 'Equipe');
+    boards.invite(group.id, ana, bia);
+    boards.accept(group.id, bia);
+    temp.db.prepare("UPDATE users SET status = 'disabled', disabled_at = ? WHERE id = ?").run(new Date(time).toISOString(), bia);
+    time += RETENTION.disabledAccountMs + DAY;
+    const app = buildApp({ db: temp.db, now, retention: true });
+    // Conexões falsas direto no registro (antes do ready, quando a retenção roda).
+    const connect = (userId: number, boardId: number): FakeRealtimeSocket => {
+      const reservation = app.realtime.registry.reserve({ userId, tokenHash: `h-${userId}`, ipKey: null });
+      if (typeof reservation === 'string') throw new Error(reservation);
+      const socket = new FakeRealtimeSocket();
+      const connection = reservation.open(socket);
+      if (connection) app.realtime.hub.subscribe(connection, boardId);
+      return socket;
+    };
+    const hers = connect(bia, group.id);
+    const owner = connect(ana, group.id);
+    await app.ready();
+    try {
+      expect(count('SELECT COUNT(*) AS n FROM users WHERE id = ?', bia)).toBe(0);
+      expect(hers.closedWith).toBe(WS_CLOSE.SESSION_ENDED);
+      expect(owner.closedWith).toBeNull();
+      expect(owner.events()).toEqual([{ t: 'members.changed', boardId: group.id }]);
     } finally {
       await app.close();
     }

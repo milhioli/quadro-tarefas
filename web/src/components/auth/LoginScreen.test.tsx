@@ -62,7 +62,7 @@ describe('LoginScreen', () => {
     const api = createFakeApi();
     api.setMethods({ google: false, dev: true });
     const { user, queryClient } = renderWithProviders(<LoginScreen outcome={null} next="/" />, { api, boardId: null });
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1 })]);
+    queryClient.setQueryData(tasksKey(1), { tasks: [makeTask({ id: 1 })], version: 1 });
     const button = await screen.findByRole('button', { name: 'Entrar (teste)' });
     expect(button).toBeDisabled();
     await user.type(screen.getByRole('textbox', { name: 'E-mail de teste' }), 'bia@example.com');

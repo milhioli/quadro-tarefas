@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { request } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
+import { createServer as createHttpServer, request, type IncomingHttpHeaders, type Server as HttpServer } from 'node:http';
+import { connect as netConnect, createServer as createNetServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -48,10 +48,17 @@ describe('buildViteConfig', () => {
     expect(proxy).toEqual({ target: 'http://127.0.0.1:3001', changeOrigin: false });
   });
 
+  it('faz proxy do WebSocket só no caminho /ws exato, preservando o Host', () => {
+    const proxy = buildViteConfig({}).server?.proxy ?? {};
+    expect(Object.keys(proxy)).toEqual(['/api', '^/ws$']);
+    expect(proxy['^/ws$']).toEqual({ target: 'http://127.0.0.1:3001', ws: true, changeOrigin: false });
+  });
+
   it('respeita WEB_PORT e API_PORT', () => {
     const config = buildViteConfig({ WEB_PORT: '5200', API_PORT: '3100' });
     expect(config.server?.port).toBe(5200);
     expect(config.server?.proxy?.['/api']).toEqual({ target: 'http://127.0.0.1:3100', changeOrigin: false });
+    expect(config.server?.proxy?.['^/ws$']).toEqual({ target: 'http://127.0.0.1:3100', ws: true, changeOrigin: false });
     expect(config.server?.headers?.['Content-Security-Policy']).toContain('ws://127.0.0.1:5200');
   });
 
@@ -101,15 +108,55 @@ function rawRequest(port: number, method: string, path: string, headers: Record<
   });
 }
 
+/** Manda um pedido de upgrade cru e devolve a primeira linha da resposta. */
+function upgradeStatusLine(port: number, path: string, headers: Record<string, string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = netConnect(port, '127.0.0.1', () => {
+      const lines = [
+        `GET ${path} HTTP/1.1`,
+        ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+        'Connection: Upgrade',
+        'Upgrade: websocket',
+        'Sec-WebSocket-Version: 13',
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+      ];
+      socket.write(`${lines.join('\r\n')}\r\n\r\n`);
+    });
+    let response = '';
+    socket.on('data', (chunk) => {
+      response += chunk.toString('latin1');
+      if (response.includes('\r\n')) {
+        socket.destroy();
+        resolve(response.split('\r\n')[0] ?? '');
+      }
+    });
+    socket.on('error', reject);
+  });
+}
+
 describe('servidor de desenvolvimento do Vite', () => {
   let server: ViteDevServer;
   let port: number;
   let host: string;
+  /** API falsa: guarda os upgrades que chegaram pelo proxy e responde 101. */
+  let api: HttpServer;
+  const upgrades: Array<{ url: string | undefined; headers: IncomingHttpHeaders }> = [];
 
   beforeAll(async () => {
+    api = createHttpServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    api.on('upgrade', (req, socket) => {
+      upgrades.push({ url: req.url, headers: req.headers });
+      socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    });
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+    const apiAddress = api.address();
+    const apiPort = typeof apiAddress === 'object' && apiAddress ? apiAddress.port : 0;
     port = await freePort();
     host = `127.0.0.1:${port}`;
-    const config = buildViteConfig({ WEB_PORT: String(port) });
+    const config = buildViteConfig({ WEB_PORT: String(port), API_PORT: String(apiPort) });
     server = await createServer({
       ...config,
       configFile: false,
@@ -123,6 +170,16 @@ describe('servidor de desenvolvimento do Vite', () => {
 
   afterAll(async () => {
     await server?.close();
+    await new Promise<void>((resolve) => (api ? api.close(() => resolve()) : resolve()));
+  });
+
+  it('o upgrade do /ws chega à API com o Host e a Origin do navegador', async () => {
+    const origin = `http://127.0.0.1:${port}`;
+    expect(await upgradeStatusLine(port, '/ws', { Host: host, Origin: origin })).toBe('HTTP/1.1 101 Switching Protocols');
+    expect(upgrades).toHaveLength(1);
+    expect(upgrades[0]?.url).toBe('/ws');
+    expect(upgrades[0]?.headers.host).toBe(host);
+    expect(upgrades[0]?.headers.origin).toBe(origin);
   });
 
   it('serve a página com os headers de segurança', async () => {

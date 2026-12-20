@@ -1,9 +1,10 @@
 import { dayName, type Task } from '@quadro/shared';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { browserStorage, defaultAgendaDay, loadAgendaView, saveAgendaView, type AgendaView } from '../../lib/agenda';
 import { deckTasks, type BoardColumn } from '../../lib/board';
 import { formatDayMonth } from '../../lib/calendar';
 import { EMPTY_DAY_EVENTS, dayTitle, type DayEvent } from '../../lib/calendarEvents';
+import { useFlip } from '../../lib/useFlip';
 import { CalendarDot } from '../CalendarDot';
 import { HolidayDots } from '../HolidayDots';
 import { AgendaDayGrid } from './AgendaDayGrid';
@@ -24,7 +25,8 @@ export interface MobileAgendaProps {
 
 /**
  * Layout do celular: tags de visualização (Dia, Dia completo, Semana), abas de
- * dia nas visualizações por dia e, embaixo, as tarefas sem horário.
+ * dia nas visualizações por dia e, embaixo, as tarefas sem horário. Uma
+ * mudança nas tarefas é animada (`useFlip`).
  */
 export function MobileAgenda({
   tasks,
@@ -39,6 +41,9 @@ export function MobileAgenda({
   const panelId = `${idPrefix}-panel`;
   const unscheduled = useMemo(() => deckTasks(tasks), [tasks]);
   const column = columns.find((c) => c.day === selectedDay) ?? columns[0];
+  // Quando as tarefas mudam (inclusive pelo tempo real), o cartão desliza para o lugar novo.
+  const agendaRef = useRef<HTMLDivElement>(null);
+  useFlip(agendaRef, tasks);
 
   function changeView(next: AgendaView): void {
     setView(next);
@@ -46,7 +51,7 @@ export function MobileAgenda({
   }
 
   return (
-    <div className="mobile-agenda">
+    <div className="mobile-agenda" ref={agendaRef}>
       <AgendaViewTags value={view} onChange={changeView} />
 
       {view === 'week' || !column ? (

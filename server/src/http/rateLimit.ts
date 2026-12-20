@@ -43,6 +43,10 @@ export const RATE_LIMITS = Object.freeze({
   groupCreate: { limit: 10, windowMs: HOUR },
   /** Convites enviados por pessoa (inclusive para handle que não existe). */
   invite: { limit: 30, windowMs: DAY },
+  /** Upgrades do WebSocket por IP. Só atrás do proxy: no 127.0.0.1 todo mundo tem o mesmo IP. */
+  wsUpgradeIp: { limit: 60, windowMs: 5 * MINUTE },
+  /** Upgrades do WebSocket por sessão (reconexões de todas as abas dela). */
+  wsUpgradeSession: { limit: 30, windowMs: 5 * MINUTE },
 } satisfies Record<string, RateRule>);
 
 export type LimitName = keyof typeof RATE_LIMITS;

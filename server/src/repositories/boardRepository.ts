@@ -61,10 +61,12 @@ export interface BoardRepository {
   /** Aceita o convite pendente; false se não havia. */
   accept(boardId: number, userId: number): boolean;
   /**
-   * Recusa (apaga) o convite pendente; false se não havia. Bloqueia quem
-   * convidou por 30 dias e apaga os outros convites pendentes dessa pessoa.
+   * Recusa (apaga) o convite pendente. Bloqueia quem convidou por 30 dias e
+   * apaga os outros convites pendentes dessa pessoa. Devolve os quadros cuja
+   * lista de membros mudou (este e os dos outros convites, em ordem
+   * crescente), ou null se não havia convite.
    */
-  decline(boardId: number, userId: number): boolean;
+  decline(boardId: number, userId: number): number[] | null;
   /** A pessoa sai do grupo: bloqueia o dono atual por 30 dias. false se ela não estava. */
   leave(boardId: number, userId: number): boolean;
   /** Tira a pessoa do quadro (membro ativo ou convite pendente), sem bloqueio; false se ela não estava. */
@@ -106,7 +108,8 @@ export function createBoardRepository(db: DatabaseSync, now: Now): BoardReposito
     insertMember: db.prepare(
       'INSERT INTO board_members (board_id, user_id, role, status, invited_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     ),
-    rename: db.prepare('UPDATE boards SET name = ?, version = version + 1 WHERE id = ?'),
+    // O `version` do quadro conta só as mudanças nas tarefas (Fase 3a): nome e membros não o tocam.
+    rename: db.prepare('UPDATE boards SET name = ? WHERE id = ?'),
     delete: db.prepare('DELETE FROM boards WHERE id = ?'),
     members: db.prepare(
       `SELECT m.user_id, u.username, u.seq, u.display_name, m.role, m.status
@@ -125,7 +128,6 @@ export function createBoardRepository(db: DatabaseSync, now: Now): BoardReposito
     accept: db.prepare("UPDATE board_members SET status = 'active' WHERE board_id = ? AND user_id = ? AND status = 'invited'"),
     decline: db.prepare("DELETE FROM board_members WHERE board_id = ? AND user_id = ? AND status = 'invited'"),
     remove: db.prepare('DELETE FROM board_members WHERE board_id = ? AND user_id = ?'),
-    bump: db.prepare('UPDATE boards SET version = version + 1 WHERE id = ?'),
     groupsOwned: db.prepare(
       `SELECT COUNT(*) AS n FROM board_members m JOIN boards b ON b.id = m.board_id
        WHERE m.user_id = ? AND m.role = 'owner' AND b.kind = 'group'`,
@@ -136,7 +138,9 @@ export function createBoardRepository(db: DatabaseSync, now: Now): BoardReposito
     blocked: db.prepare('SELECT 1 FROM invite_blocks WHERE invitee_id = ? AND inviter_id = ? AND created_at > ?'),
     pendingPair: db.prepare("SELECT 1 FROM board_members WHERE user_id = ? AND invited_by = ? AND status = 'invited' LIMIT 1"),
     invitedBy: db.prepare("SELECT invited_by FROM board_members WHERE board_id = ? AND user_id = ? AND status = 'invited'"),
-    deletePendingFrom: db.prepare("DELETE FROM board_members WHERE user_id = ? AND invited_by = ? AND status = 'invited'"),
+    deletePendingFrom: db.prepare(
+      "DELETE FROM board_members WHERE user_id = ? AND invited_by = ? AND status = 'invited' RETURNING board_id",
+    ),
     ownerOf: db.prepare("SELECT user_id FROM board_members WHERE board_id = ? AND role = 'owner'"),
     block: db.prepare(
       `INSERT INTO invite_blocks (invitee_id, inviter_id, created_at) VALUES (?, ?, ?)
@@ -223,23 +227,21 @@ export function createBoardRepository(db: DatabaseSync, now: Now): BoardReposito
     },
 
     accept(boardId, userId) {
-      return withTransaction(db, () => {
-        const changed = Number(statements.accept.run(boardId, userId).changes) > 0;
-        if (changed) statements.bump.run(boardId);
-        return changed;
-      });
+      return Number(statements.accept.run(boardId, userId).changes) > 0;
     },
 
     decline(boardId, userId) {
       return withTransaction(db, () => {
         const row = statements.invitedBy.get(boardId, userId) as { invited_by: number | null } | undefined;
-        if (!row) return false;
+        if (!row) return null;
         statements.decline.run(boardId, userId);
+        const changed = new Set<number>([boardId]);
         if (row.invited_by !== null) {
           blockInviter(userId, row.invited_by, nowIso(now));
-          statements.deletePendingFrom.run(userId, row.invited_by);
+          const others = statements.deletePendingFrom.all(userId, row.invited_by) as Array<{ board_id: number }>;
+          for (const { board_id: other } of others) changed.add(other);
         }
-        return true;
+        return [...changed].sort((a, b) => a - b);
       });
     },
 
@@ -248,18 +250,13 @@ export function createBoardRepository(db: DatabaseSync, now: Now): BoardReposito
         const owner = statements.ownerOf.get(boardId) as { user_id: number } | undefined;
         const changed = Number(statements.remove.run(boardId, userId).changes) > 0;
         if (!changed) return false;
-        statements.bump.run(boardId);
         blockInviter(userId, owner?.user_id ?? null, nowIso(now));
         return true;
       });
     },
 
     removeMember(boardId, userId) {
-      return withTransaction(db, () => {
-        const changed = Number(statements.remove.run(boardId, userId).changes) > 0;
-        if (changed) statements.bump.run(boardId);
-        return changed;
-      });
+      return Number(statements.remove.run(boardId, userId).changes) > 0;
     },
   };
 }

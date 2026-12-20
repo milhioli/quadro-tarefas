@@ -6,6 +6,8 @@ import { ApiProvider } from '../api/ApiContext';
 import { BoardProvider } from '../api/BoardContext';
 import type { ApiClient } from '../api/client';
 import { createSessionCaches } from '../api/queries';
+import type { ConnectSocket } from '../realtime/boardSocket';
+import { SocketProvider } from '../realtime/SocketContext';
 import { createFakeApi, type FakeApi } from './fakeApi';
 
 /** Como o do app (inclusive o 401 que volta para o login), mas sem retry nem refetch no foco. */
@@ -23,14 +25,14 @@ export function createTestQueryClient(): QueryClient {
 /**
  * Wrapper com QueryClient, API e o quadro aberto, para `render` e `renderHook`.
  * `boardId: null` deixa de fora o BoardProvider (para o Shell, que escolhe o quadro).
+ * Com `connect` (ex.: `createFakeSocketServer().connect`), o tempo real fica ligado.
  */
-export function createWrapper(api: ApiClient, queryClient: QueryClient, boardId: number | null = 1) {
+export function createWrapper(api: ApiClient, queryClient: QueryClient, boardId: number | null = 1, connect?: ConnectSocket) {
   return function Providers({ children }: { children: ReactNode }) {
+    const board = boardId === null ? children : <BoardProvider boardId={boardId}>{children}</BoardProvider>;
     return (
       <QueryClientProvider client={queryClient}>
-        <ApiProvider client={api}>
-          {boardId === null ? children : <BoardProvider boardId={boardId}>{children}</BoardProvider>}
-        </ApiProvider>
+        <ApiProvider client={api}>{connect ? <SocketProvider connect={connect}>{board}</SocketProvider> : board}</ApiProvider>
       </QueryClientProvider>
     );
   };
@@ -41,11 +43,13 @@ export interface ProvidersOptions extends Omit<RenderOptions, 'wrapper'> {
   queryClient?: QueryClient;
   /** Quadro aberto. Padrão: 1 (o quadro pessoal do admin na API fake). */
   boardId?: number | null;
+  /** Transporte do tempo real (padrão: desligado). */
+  connect?: ConnectSocket;
 }
 
 export function renderWithProviders(ui: ReactElement, options: ProvidersOptions = {}) {
-  const { api = createFakeApi(), queryClient = createTestQueryClient(), boardId = 1, ...renderOptions } = options;
+  const { api = createFakeApi(), queryClient = createTestQueryClient(), boardId = 1, connect, ...renderOptions } = options;
   const user = userEvent.setup();
-  const result = render(ui, { wrapper: createWrapper(api, queryClient, boardId), ...renderOptions });
+  const result = render(ui, { wrapper: createWrapper(api, queryClient, boardId, connect), ...renderOptions });
   return { ...result, api, queryClient, user };
 }

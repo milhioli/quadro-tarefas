@@ -109,6 +109,14 @@ function SignedIn({ user, clock, storage, onLoggedOut, onAccountDeleted }: Signe
     menuWasOpen.current = menuOpen;
   }, [menuOpen]);
 
+  // O quadro lembrado saiu da lista (removida do grupo, grupo apagado, outra conta): esquece a escolha.
+  const listed = boards.data;
+  useEffect(() => {
+    if (listed === undefined || chosen === null || listed.some((board) => board.id === chosen)) return;
+    setChosen(null);
+    clearBoardChoice(storage);
+  }, [listed, chosen, storage]);
+
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const choose = useCallback(
     (boardId: number) => {

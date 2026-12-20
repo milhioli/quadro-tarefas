@@ -183,6 +183,53 @@ export async function boardIdByName(request: APIRequestContext, name: string): P
   return found.id;
 }
 
+/**
+ * Grupo pela API pública: o dono cria e convida pelo handle, e a pessoa
+ * convidada aceita. Devolve o id do quadro.
+ */
+export async function createSharedGroup(
+  owner: APIRequestContext,
+  guest: APIRequestContext,
+  guestHandle: string,
+  name: string,
+): Promise<number> {
+  const created = await owner.post('/api/boards', { headers: clientHeaders(), data: { name } });
+  expect(created.status(), 'criar o grupo').toBe(201);
+  const boardId = ((await created.json()) as { id: number }).id;
+  const invited = await owner.post(`/api/boards/${boardId}/invites`, { headers: clientHeaders(), data: { handle: guestHandle } });
+  expect(invited.status(), 'convidar').toBe(201);
+  const accepted = await guest.post(`/api/invites/${boardId}/accept`, { headers: clientHeaders() });
+  expect(accepted.status(), 'aceitar o convite').toBe(200);
+  return boardId;
+}
+
+/** Lê um frame de texto do tempo real; o que não for um evento com `t` e `boardId` vira `null`. */
+export function parseRealtimeFrame(payload: string | Buffer): { t: string; boardId: number } | null {
+  if (typeof payload !== 'string') return null;
+  try {
+    const event = JSON.parse(payload) as { t?: unknown; boardId?: unknown };
+    return typeof event.t === 'string' && typeof event.boardId === 'number' ? { t: event.t, boardId: event.boardId } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Conta os `ready` que a página recebeu pelo WebSocket, por quadro: cada um é
+ * uma assinatura aceita. Registre antes do `goto`. Uma recarga ou reconexão
+ * faria a contagem subir.
+ */
+export function watchRealtime(page: Page): { readies(boardId: number): number } {
+  const readies: number[] = [];
+  page.on('websocket', (socket) => {
+    socket.on('framereceived', ({ payload }) => {
+      const event = parseRealtimeFrame(payload);
+      if (event?.t === 'ready') readies.push(event.boardId);
+    });
+  });
+  return { readies: (boardId) => readies.filter((id) => id === boardId).length };
+}
+
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
   if (!box) throw new Error('Elemento sem caixa visível para arrastar');

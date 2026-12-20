@@ -20,6 +20,13 @@ export interface DeletedAccount {
   transferred: number[];
   /** Grupos apagados por não ter mais ninguém. */
   deleted: number[];
+  /**
+   * Grupos que continuam e cuja lista de membros mudou (para o
+   * `members.changed` do tempo real): os que passaram para outra pessoa,
+   * aqueles em que ela era editora ou convidada e os que tinham convite
+   * pendente mandado por ela. Em ordem crescente, sem repetição.
+   */
+  membersChanged: number[];
 }
 
 export interface AccountRepository {
@@ -47,15 +54,13 @@ export function createAccountRepository(db: DatabaseSync): AccountRepository {
        ORDER BY (u.status <> 'active'), m.created_at, m.user_id
        LIMIT 1`,
     ),
+    // Lidos antes de apagar: a cascata leva os vínculos dela.
+    memberOf: db.prepare("SELECT board_id FROM board_members WHERE user_id = ? AND role <> 'owner'"),
+    sentInvites: db.prepare("SELECT board_id FROM board_members WHERE invited_by = ? AND status = 'invited'"),
     deleteOwnerRow: db.prepare("DELETE FROM board_members WHERE board_id = ? AND user_id = ? AND role = 'owner'"),
     promote: db.prepare("UPDATE board_members SET role = 'owner' WHERE board_id = ? AND user_id = ?"),
-    bump: db.prepare('UPDATE boards SET version = version + 1 WHERE id = ?'),
     deleteBoard: db.prepare('DELETE FROM boards WHERE id = ?'),
     cancelSentInvites: db.prepare("DELETE FROM board_members WHERE invited_by = ? AND status = 'invited'"),
-    bumpEditorBoards: db.prepare(
-      `UPDATE boards SET version = version + 1
-       WHERE id IN (SELECT board_id FROM board_members WHERE user_id = ? AND status = 'active' AND role = 'editor')`,
-    ),
     clearAuditTarget: db.prepare("UPDATE audit_log SET target_id = NULL WHERE target_kind = 'user' AND target_id = ?"),
     deleteUser: db.prepare('DELETE FROM users WHERE id = ?'),
   };
@@ -66,13 +71,16 @@ export function createAccountRepository(db: DatabaseSync): AccountRepository {
         if (!statements.exists.get(userId)) return null;
         const transferred: number[] = [];
         const deleted: number[] = [];
+        const touched = new Set<number>();
+        for (const sql of [statements.memberOf, statements.sentInvites]) {
+          for (const { board_id: boardId } of sql.all(userId) as Array<{ board_id: number }>) touched.add(boardId);
+        }
         for (const { board_id: boardId } of statements.ownedGroups.all(userId) as Array<{ board_id: number }>) {
           const heir = statements.heir.get(boardId, userId) as { user_id: number } | undefined;
           if (heir) {
             // Nesta ordem: o índice permite um dono só por quadro.
             statements.deleteOwnerRow.run(boardId, userId);
             statements.promote.run(boardId, heir.user_id);
-            statements.bump.run(boardId);
             transferred.push(boardId);
           } else {
             statements.deleteBoard.run(boardId);
@@ -80,10 +88,12 @@ export function createAccountRepository(db: DatabaseSync): AccountRepository {
           }
         }
         statements.cancelSentInvites.run(userId);
-        statements.bumpEditorBoards.run(userId);
         statements.clearAuditTarget.run(userId);
         statements.deleteUser.run(userId);
-        return { transferred, deleted };
+        for (const boardId of transferred) touched.add(boardId);
+        for (const boardId of deleted) touched.delete(boardId);
+        const membersChanged = [...touched].sort((a, b) => a - b);
+        return { transferred, deleted, membersChanged };
       });
     },
   };

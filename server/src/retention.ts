@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { NameSuggestions } from './auth/nameSuggestions';
 import type { Now } from './clock';
 import { withTransaction } from './db/transaction';
-import { auditDeletedAccount, type AccountRepository } from './repositories/accountRepository';
+import { auditDeletedAccount, type AccountRepository, type DeletedAccount } from './repositories/accountRepository';
 import type { AuditRepository } from './repositories/auditRepository';
 import { INVITE_BLOCK_MS } from './repositories/boardRepository';
 
@@ -42,8 +42,10 @@ export interface RetentionResult {
 export interface RetentionDeps {
   accounts: AccountRepository;
   audit: AuditRepository;
-  /** Chamado a cada conta apagada (ex.: tirar a sugestão de nome da memória). */
-  onAccountDeleted?: (userId: number) => void;
+  /** Chamado a cada conta apagada, depois do commit (ex.: tirar a sugestão de nome da memória, derrubar as conexões). */
+  onAccountDeleted?: (userId: number, result: DeletedAccount) => void;
+  /** Quadros que perderam convites vencidos (a lista de membros mudou), depois do commit. Só chamado se houver algum. */
+  onMembersChanged?: (boardIds: number[]) => void;
 }
 
 export function runRetention(db: DatabaseSync, now: Now, deps: RetentionDeps): RetentionResult {
@@ -52,13 +54,22 @@ export function runRetention(db: DatabaseSync, now: Now, deps: RetentionDeps): R
   const nowIso = new Date(at).toISOString();
   const changes = (sql: string, ...params: string[]) => Number(db.prepare(sql).run(...params).changes);
 
-  const simple = withTransaction(db, () => ({
-    // expires_at nunca passa de created_at + 90 dias: isto cobre os dois prazos.
-    sessions: changes('DELETE FROM sessions WHERE expires_at <= ?', nowIso),
-    audit: changes('DELETE FROM audit_log WHERE at < ?', iso(RETENTION.auditMs)),
-    inviteBlocks: changes('DELETE FROM invite_blocks WHERE created_at < ?', iso(RETENTION.inviteBlockMs)),
-    invites: changes("DELETE FROM board_members WHERE status = 'invited' AND created_at < ?", iso(RETENTION.pendingInviteMs)),
-  }));
+  let expiredInvites: number[] = [];
+  const simple = withTransaction(db, () => {
+    expiredInvites = (
+      db
+        .prepare("DELETE FROM board_members WHERE status = 'invited' AND created_at < ? RETURNING board_id")
+        .all(iso(RETENTION.pendingInviteMs)) as Array<{ board_id: number }>
+    ).map((row) => row.board_id);
+    return {
+      // expires_at nunca passa de created_at + 90 dias: isto cobre os dois prazos.
+      sessions: changes('DELETE FROM sessions WHERE expires_at <= ?', nowIso),
+      audit: changes('DELETE FROM audit_log WHERE at < ?', iso(RETENTION.auditMs)),
+      inviteBlocks: changes('DELETE FROM invite_blocks WHERE created_at < ?', iso(RETENTION.inviteBlockMs)),
+      invites: expiredInvites.length,
+    };
+  });
+  if (expiredInvites.length > 0) deps.onMembersChanged?.([...new Set(expiredInvites)].sort((a, b) => a - b));
 
   // Cada conta numa transação própria (deleteAccount abre a dela).
   const deleteAll = (sql: string, cutoff: string): number => {
@@ -68,7 +79,7 @@ export function runRetention(db: DatabaseSync, now: Now, deps: RetentionDeps): R
       const result = deps.accounts.deleteAccount(id);
       if (!result) continue;
       auditDeletedAccount(deps.audit, null, result);
-      deps.onAccountDeleted?.(id);
+      deps.onAccountDeleted?.(id, result);
       deleted += 1;
     }
     return deleted;
@@ -109,10 +120,11 @@ export function registerRetention(app: FastifyInstance, options: RegisterRetenti
       const result = runRetention(options.db, options.now, {
         accounts: options.accounts,
         audit: options.audit,
-        onAccountDeleted: (id) => {
+        onAccountDeleted: (id, result) => {
           options.suggestions.delete(id);
-          options.onAccountDeleted?.(id);
+          options.onAccountDeleted?.(id, result);
         },
+        onMembersChanged: options.onMembersChanged,
       });
       app.log.info({ kind: 'retention', status: 'ok', ...result }, 'Retenção aplicada');
     } catch {

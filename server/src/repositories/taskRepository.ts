@@ -10,7 +10,9 @@ import {
   type CreateTaskInput,
   type MoveTarget,
   type Position,
+  type PositionChange,
   type RichDoc,
+  type ServerEvent,
   type Task,
   type UpdateTaskInput,
 } from '@quadro/shared';
@@ -86,6 +88,26 @@ export interface TaskRepository {
   /** Move a tarefa (o arraste, que troca); lança MoveError('NOT_FOUND') se o id não existir neste quadro. */
   move(id: number, to: MoveTarget): Task[];
   reset(): { tasks: Task[]; moved: number };
+  /**
+   * Versão atual do quadro. Sobe 1 a cada mudança nas tarefas (e só nelas).
+   * As rotas a leem logo depois da lista ou da mutação, no mesmo bloco
+   * síncrono: o `node:sqlite` é síncrono e nada roda entre as duas leituras,
+   * então a versão é exatamente a do estado devolvido.
+   */
+  version(): number;
+}
+
+/**
+ * Quem recebe os eventos de tempo real. É chamado DEPOIS do commit, nunca
+ * dentro da transação: um evento nunca descreve algo que foi desfeito.
+ */
+export type BoardPublisher = (boardId: number, event: ServerEvent) => void;
+
+const noPublisher: BoardPublisher = () => {};
+
+/** Só os campos de posição, sem o `span` (que é da tarefa e não muda no arraste). */
+function toPositionChange(change: Position): PositionChange {
+  return { id: change.id, day: change.day, slot: change.slot, deckOrder: change.deckOrder };
 }
 
 /**
@@ -117,7 +139,12 @@ export interface TaskStore {
   forBoard(boardId: number, actorId?: number | null): TaskRepository;
 }
 
-export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<TaskLimits> = {}): TaskStore {
+export function createTaskStore(
+  db: DatabaseSync,
+  now: Now,
+  overrides: Partial<TaskLimits> = {},
+  publish: BoardPublisher = noPublisher,
+): TaskStore {
   const limits: TaskLimits = { ...DEFAULT_TASK_LIMITS, ...overrides };
   const statements = {
     list: db.prepare(
@@ -141,8 +168,9 @@ export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<T
     setPosition: db.prepare(
       'UPDATE tasks SET day = ?, slot = ?, deck_order = ?, updated_at = ? WHERE id = ? AND board_id = ?',
     ),
-    /** Versão do quadro: sobe a cada mudança real (a Fase 3 usa para o tempo real). */
-    bump: db.prepare('UPDATE boards SET version = version + 1 WHERE id = ?'),
+    /** Versão do quadro: sobe 1 a cada mudança real nas tarefas (o tempo real compara com ela). */
+    bump: db.prepare('UPDATE boards SET version = version + 1 WHERE id = ? RETURNING version'),
+    version: db.prepare('SELECT version FROM boards WHERE id = ?'),
     countBoard: db.prepare('SELECT COUNT(*) AS n FROM tasks WHERE board_id = ?'),
     boardBytes: db.prepare('SELECT COALESCE(SUM(length(CAST(content AS BLOB))), 0) AS n FROM tasks WHERE board_id = ?'),
     ownerBytes: db.prepare(
@@ -201,7 +229,16 @@ export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<T
       return row ? toTask(row) : null;
     }
 
-    const bump = () => statements.bump.run(boardId);
+    const bump = (): number => (statements.bump.get(boardId) as { version: number }).version;
+
+    /** Depois do commit. Uma falha aqui nunca derruba a resposta HTTP: quem publica já registra o erro. */
+    function emit(event: ServerEvent): void {
+      try {
+        publish(boardId, event);
+      } catch {
+        // O cliente que perdeu o evento converge no próximo (versão pulada → GET) ou ao reconectar.
+      }
+    }
 
     /** Depois de gravar, ainda dentro da transação: passou do teto, desfaz tudo. */
     function assertContentWithinLimits(): void {
@@ -222,7 +259,7 @@ export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<T
       get,
 
       create(input) {
-        return withTransaction(db, () => {
+        const created = withTransaction(db, () => {
           assertRoom();
           const { n } = statements.countBoard.get(boardId) as { n: number };
           if (n >= limits.maxTasksPerBoard) {
@@ -248,13 +285,15 @@ export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<T
           // Na mesma transação: se a faixa estiver ocupada, o INSERT é desfeito.
           if (input.position) writePositions(planPlacement(readPositions(), id, input.position), timestamp);
           assertContentWithinLimits();
-          bump();
-          return get(id) as Task;
+          const version = bump();
+          return { task: get(id) as Task, version };
         });
+        emit({ t: 'task.created', boardId, task: created.task, version: created.version });
+        return created.task;
       },
 
       update(id, patch) {
-        return withTransaction(db, () => {
+        const updated = withTransaction(db, () => {
           const current = get(id);
           if (!current) return null;
           assertRoom();
@@ -283,36 +322,49 @@ export function createTaskStore(db: DatabaseSync, now: Now, overrides: Partial<T
             );
           });
           if (patch.content !== undefined) assertContentWithinLimits();
-          bump();
-          return get(id);
+          const version = bump();
+          return { task: get(id) as Task, version };
         });
+        if (!updated) return null;
+        emit({ t: 'task.updated', boardId, task: updated.task, version: updated.version });
+        return updated.task;
       },
 
       remove(id) {
-        return withTransaction(db, () => {
+        const version = withTransaction(db, () => {
           const removed = Number(statements.remove.run(id, boardId).changes) > 0;
-          if (removed) bump();
-          return removed;
+          return removed ? bump() : null;
         });
+        if (version === null) return false;
+        emit({ t: 'task.deleted', boardId, id, version });
+        return true;
       },
 
       move(id, to) {
-        withTransaction(db, () => {
+        const moved = withTransaction(db, () => {
           const changes = planMove(readPositions(), id, to);
+          if (changes.length === 0) return null;
           writePositions(changes, nowIso(now));
-          if (changes.length > 0) bump();
+          return { changes, version: bump() };
         });
+        if (moved) emit({ t: 'positions', boardId, changes: moved.changes.map(toPositionChange), version: moved.version });
         return list();
       },
 
       reset() {
-        const moved = withTransaction(db, () => {
+        const reset = withTransaction(db, () => {
           const changes = planReset(readPositions());
+          if (changes.length === 0) return null;
           writePositions(changes, nowIso(now));
-          if (changes.length > 0) bump();
-          return changes.length;
+          return { changes, version: bump() };
         });
-        return { tasks: list(), moved };
+        if (reset) emit({ t: 'positions', boardId, changes: reset.changes.map(toPositionChange), version: reset.version });
+        return { tasks: list(), moved: reset ? reset.changes.length : 0 };
+      },
+
+      version() {
+        const row = statements.version.get(boardId) as { version: number } | undefined;
+        return row ? row.version : 0;
       },
     };
   }

@@ -59,6 +59,8 @@ export interface CreateTestAppOptions {
   rateLimits?: BuildAppOptions['rateLimits'];
   /** Tetos das tarefas trocados para o teste (padrão: DEFAULT_TASK_LIMITS). */
   taskLimits?: BuildAppOptions['taskLimits'];
+  /** Tempo real trocado para o teste. Padrão: sem o timer do ping (o teste chama `app.realtime.sweep()`). */
+  realtime?: BuildAppOptions['realtime'];
 }
 
 /** Para onde vão as requisições "legítimas" do teste. */
@@ -131,6 +133,7 @@ export async function createTestApp(options: CreateTestAppOptions = {}): Promise
     info: options.info,
     rateLimits: options.rateLimits,
     taskLimits: options.taskLimits,
+    realtime: { pingIntervalMs: 0, ...options.realtime },
     ...(publicOrigin ? { guard: publicGuardOptions(publicOrigin), behindProxy: true } : {}),
     auth: { adminEmail: ADMIN_EMAIL, devLogin: true, ...(publicOrigin ? { appOrigin: publicOrigin } : {}), ...options.auth },
   });

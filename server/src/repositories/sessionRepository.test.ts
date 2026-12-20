@@ -74,6 +74,44 @@ describe('sessionRepository', () => {
     expect(sessions.resolve(token)).toBeNull();
   });
 
+  it('isValid só lê: confere dono, prazo sem uso e teto de 90 dias, sem renovar nem apagar', () => {
+    const sessions = createSessionRepository(temp.db, now);
+    const userId = newUser();
+    const other = newUser();
+    const token = sessions.create(userId);
+    const hash = hashSessionToken(token);
+    const row = () => temp.db.prepare('SELECT expires_at, last_seen_at FROM sessions WHERE id_hash = ?').get(hash);
+    const before = row();
+
+    expect(sessions.isValid(hash, userId)).toBe(true);
+    expect(sessions.isValid(hash, other)).toBe(false);
+    expect(sessions.isValid(hashSessionToken(newSessionToken()), userId)).toBe(false);
+
+    time += SESSION_IDLE_MS - 1;
+    expect(sessions.isValid(hash, userId)).toBe(true);
+    expect(row()).toEqual(before);
+    time += 1;
+    expect(sessions.isValid(hash, userId)).toBe(false);
+    // Não apaga: quem apaga é o resolve (ou a retenção).
+    expect(row()).toEqual(before);
+  });
+
+  it('isValid respeita o teto de 90 dias mesmo com a sessão renovada pelo uso', () => {
+    const sessions = createSessionRepository(temp.db, now);
+    const userId = newUser();
+    const token = sessions.create(userId);
+    const hash = hashSessionToken(token);
+    // Renova a cada 20 dias até os 80 (sem passar dos 30 sem uso).
+    for (let day = 0; day < 80; day += 20) {
+      time += 20 * 86_400_000;
+      expect(sessions.resolve(token)).toBe(userId);
+    }
+    time = Date.parse('2026-11-18T12:00:00.000Z') + SESSION_MAX_MS - 1;
+    expect(sessions.isValid(hash, userId)).toBe(true);
+    time += 1;
+    expect(sessions.isValid(hash, userId)).toBe(false);
+  });
+
   it('apagar uma sessão ou todas as de uma conta', () => {
     const sessions = createSessionRepository(temp.db, now);
     const userId = newUser();

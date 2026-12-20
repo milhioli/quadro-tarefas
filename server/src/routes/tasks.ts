@@ -1,11 +1,12 @@
 import {
+  BOARD_VERSION_HEADER,
   MoveError,
   moveBodySchema,
   taskIdParamsSchema,
   updateTaskSchema,
   type TaskListResponse,
 } from '@quadro/shared';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { HttpError, conflict, notFound } from '../http/errors';
 import { validate } from '../http/validate';
 import type { BoardRepository } from '../repositories/boardRepository';
@@ -31,6 +32,16 @@ export function withMoveErrors<T>(fn: () => T): T {
   } catch (error) {
     throw moveErrorToHttp(error);
   }
+}
+
+/**
+ * Põe a versão do quadro na resposta. Só é chamado no caminho de sucesso, logo
+ * depois da lista ou da mutação e no mesmo bloco síncrono: o `node:sqlite` é
+ * síncrono e nenhuma outra requisição roda no meio, então a versão é a do
+ * estado devolvido (e um erro nunca leva o header).
+ */
+export function setBoardVersion(reply: FastifyReply, repo: TaskRepository): void {
+  reply.header(BOARD_VERSION_HEADER, String(repo.version()));
 }
 
 export interface TaskRouteDeps {
@@ -59,25 +70,30 @@ export function registerTaskRoutes(app: FastifyInstance, deps: TaskRouteDeps): v
     return task;
   });
 
-  app.patch('/api/tasks/:id', async (request) => {
+  app.patch('/api/tasks/:id', async (request, reply) => {
     const { id } = validate(taskIdParamsSchema, request.params);
     const repo = taskRepo(request, id);
     const patch = validate(updateTaskSchema, request.body);
     const task = withMoveErrors(() => repo.update(id, patch));
     if (!task) throw notFound();
+    setBoardVersion(reply, repo);
     return task;
   });
 
   app.delete('/api/tasks/:id', async (request, reply) => {
     const { id } = validate(taskIdParamsSchema, request.params);
-    if (!taskRepo(request, id).remove(id)) throw notFound();
+    const repo = taskRepo(request, id);
+    if (!repo.remove(id)) throw notFound();
+    setBoardVersion(reply, repo);
     return reply.status(204).send();
   });
 
-  app.put('/api/tasks/:id/position', async (request): Promise<TaskListResponse> => {
+  app.put('/api/tasks/:id/position', async (request, reply): Promise<TaskListResponse> => {
     const { id } = validate(taskIdParamsSchema, request.params);
     const repo = taskRepo(request, id);
     const { to } = validate(moveBodySchema, request.body);
-    return { tasks: withMoveErrors(() => repo.move(id, to)) };
+    const tasks = withMoveErrors(() => repo.move(id, to));
+    setBoardVersion(reply, repo);
+    return { tasks };
   });
 }

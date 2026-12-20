@@ -23,8 +23,8 @@
 		max_size 1MB
 	}
 
-	# Compressão só nos estáticos: nada de BREACH em respostas da API.
-	@estaticos not path /api/*
+	# Compressão só nos estáticos: nada de BREACH em respostas da API, e o upgrade do /ws passa sem encode.
+	@estaticos not path /api/* /ws
 	encode @estaticos zstd gzip
 
 	header {

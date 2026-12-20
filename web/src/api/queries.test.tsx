@@ -1,11 +1,15 @@
 import type { MeResponse, Task } from '@quadro/shared';
+import { useQuery } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { createFakeApi, makeTask } from '../test/fakeApi';
 import { createTestQueryClient, createWrapper } from '../test/render';
-import { ApiError } from './client';
+import { ApiError, type BoardSnapshot } from './client';
 import {
+  AUTH_METHODS_KEY,
+  BOARDS_KEY,
   CALENDAR_STALE_MS,
+  INFO_KEY,
   LOGGED_OUT,
   ME_KEY,
   createQueryClient,
@@ -26,8 +30,9 @@ function setup(initial: Task[] = [], boardId = 1) {
   const api = createFakeApi(initial);
   const queryClient = createTestQueryClient();
   const wrapper = createWrapper(api, queryClient, boardId);
-  const cache = () => queryClient.getQueryData<Task[]>(tasksKey(boardId));
-  return { api, queryClient, wrapper, cache };
+  const snapshot = () => queryClient.getQueryData<BoardSnapshot>(tasksKey(boardId));
+  const cache = () => snapshot()?.tasks;
+  return { api, queryClient, wrapper, cache, snapshot };
 }
 
 const SIGNED_IN: MeResponse = {
@@ -56,11 +61,38 @@ describe('sessão no cache', () => {
   it('resetSession apaga tudo da conta anterior e grava o me novo', () => {
     const queryClient = createQueryClient();
     queryClient.setQueryData(ME_KEY, SIGNED_IN);
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1, title: 'Segredo da conta anterior' })]);
+    queryClient.setQueryData<BoardSnapshot>(tasksKey(1), {
+      tasks: [makeTask({ id: 1, title: 'Segredo da conta anterior' })],
+      version: 1,
+    });
     queryClient.setQueryData(['calendar', '2026-11-16'], { enabled: true, events: [] });
     resetSession(queryClient, LOGGED_OUT);
     expect(queryClient.getQueryData(ME_KEY)).toEqual(LOGGED_OUT);
     expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey)).toEqual([ME_KEY]);
+  });
+
+  it('resetSession mantém o que é público (métodos de login e info), que a tela de entrada usa', () => {
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ME_KEY, SIGNED_IN);
+    queryClient.setQueryData(AUTH_METHODS_KEY, { google: true, dev: false });
+    queryClient.setQueryData(INFO_KEY, { contactEmail: 'contato@example.com', operatorName: 'Operador' });
+    queryClient.setQueryData(BOARDS_KEY, [{ id: 9, name: 'Segredo', kind: 'group', role: 'owner' }]);
+    queryClient.setQueryData(['admin', 'users'], []);
+    resetSession(queryClient, LOGGED_OUT);
+    const keys = queryClient.getQueryCache().getAll().map((q) => q.queryKey);
+    expect(keys).toHaveLength(3);
+    expect(keys).toEqual(expect.arrayContaining([ME_KEY, AUTH_METHODS_KEY, INFO_KEY]));
+  });
+
+  it('um reset repetido não prende a busca em andamento da tela de entrada', async () => {
+    const { api, queryClient, wrapper } = setup();
+    const held = api.holdNext('getAuthMethods');
+    const { result } = renderHook(() => useQuery({ queryKey: AUTH_METHODS_KEY, queryFn: () => api.getAuthMethods() }), { wrapper });
+    await waitFor(() => expect(result.current.isFetching).toBe(true));
+    resetSession(queryClient, LOGGED_OUT);
+    resetSession(queryClient, LOGGED_OUT);
+    held.release();
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
   it('um 401 em qualquer leitura volta para o login com o cache zerado', async () => {
@@ -203,6 +235,79 @@ describe('mutações de CRUD', () => {
 
     await act(() => result.current.remove.mutateAsync(2));
     expect(cache()?.map((t) => t.id)).toEqual([1]);
+  });
+});
+
+describe('versão do quadro no cache', () => {
+  it('o cache guarda a versão do servidor; cada mutação avança 1', async () => {
+    const { api, wrapper, snapshot } = setup([makeTask({ id: 1, day: 0, slot: 0 })]);
+    const { result } = renderHook(
+      () => ({
+        tasks: useTasks(),
+        create: useCreateTask(),
+        update: useUpdateTask(),
+        remove: useDeleteTask(),
+        move: useMoveTask(),
+        reset: useResetBoard(),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.tasks.isSuccess).toBe(true));
+    expect(snapshot()?.version).toBe(0);
+
+    const created = await act(() => result.current.create.mutateAsync({ title: 'Nova' }));
+    expect(snapshot()?.version).toBe(1);
+    await act(() => result.current.update.mutateAsync({ id: created.data.id, patch: { title: 'Editada' } }));
+    expect(snapshot()?.version).toBe(2);
+    await act(() => result.current.move.mutateAsync({ taskId: created.data.id, to: { kind: 'cell', day: 2, slot: 2 } }));
+    expect(snapshot()?.version).toBe(3);
+    await act(() => result.current.remove.mutateAsync(created.data.id));
+    expect(snapshot()?.version).toBe(4);
+    await act(() => result.current.reset.mutateAsync());
+    expect(snapshot()).toEqual({ tasks: api.tasks, version: 5 });
+    expect(api.versionOf(1)).toBe(5);
+  });
+
+  it('a resposta de uma mutação mais velha que o cache (o eco chegou antes) não desfaz nada', async () => {
+    const { api, queryClient, wrapper, snapshot } = setup([makeTask({ id: 1 })]);
+    const { result } = renderHook(() => ({ tasks: useTasks(), update: useUpdateTask() }), { wrapper });
+    await waitFor(() => expect(result.current.tasks.isSuccess).toBe(true));
+
+    const hold = api.holdNext('updateTask');
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.update.mutateAsync({ id: 1, patch: { title: 'Minha' } });
+    });
+    // Enquanto a resposta não volta, o WebSocket já trouxe o eco (v1) e a mudança de outra pessoa (v2).
+    const newer: BoardSnapshot = { tasks: [makeTask({ id: 1, title: 'Da outra pessoa' })], version: 2 };
+    act(() => {
+      queryClient.setQueryData(tasksKey(1), newer);
+    });
+    hold.release();
+    await act(() => pending);
+    expect(snapshot()).toEqual(newer);
+  });
+
+  it('um GET que volta depois de um evento mais novo não apaga o evento', async () => {
+    const { api, queryClient, wrapper, snapshot } = setup([makeTask({ id: 1 })]);
+    const { result } = renderHook(() => useTasks(), { wrapper });
+    // Lê `data` já aqui: o React Query só avisa o componente das propriedades que ele leu (como o App faz).
+    await waitFor(() => expect(result.current.data?.map((t) => t.id)).toEqual([1]));
+
+    const hold = api.holdNext('listTasks');
+    let refetch: Promise<unknown> = Promise.resolve();
+    act(() => {
+      refetch = queryClient.refetchQueries({ queryKey: tasksKey(1) });
+    });
+    const applied: BoardSnapshot = { tasks: [makeTask({ id: 1 }), makeTask({ id: 9, title: 'Do evento' })], version: 1 };
+    act(() => {
+      queryClient.setQueryData(tasksKey(1), applied);
+    });
+    hold.release();
+    await act(() => refetch);
+    expect(snapshot()).toEqual(applied);
+    await waitFor(() => expect(result.current.data?.map((t) => t.id)).toEqual([1, 9]));
+    expect(api.calls.filter((c) => c.method === 'listTasks')).toHaveLength(2);
   });
 });
 

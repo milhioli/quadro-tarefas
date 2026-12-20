@@ -10,6 +10,7 @@ import { HttpError, forbidden } from '../http/errors';
 import { ipRateKey, type Limiters } from '../http/rateLimit';
 import { validate } from '../http/validate';
 import type { Now } from '../clock';
+import type { RealtimeNotifier } from '../realtime/notifier';
 import { auditDeletedAccount, type AccountRepository } from '../repositories/accountRepository';
 import type { AuditRepository } from '../repositories/auditRepository';
 import type { SessionRepository } from '../repositories/sessionRepository';
@@ -40,6 +41,8 @@ export interface AuthRouteDeps {
   limits: Pick<Limiters, 'loginStart' | 'signupGlobal' | 'signupPerIp' | 'signupPerSub'>;
   /** Apagar a própria conta. */
   accounts: AccountRepository;
+  /** Derruba as conexões de tempo real da sessão que acabou e da conta apagada, depois do commit. */
+  realtime: Pick<RealtimeNotifier, 'sessionEnded' | 'accountDeleted'>;
   now: Now;
 }
 
@@ -89,11 +92,14 @@ export function startSession(
   request: FastifyRequest,
   reply: FastifyReply,
   user: UserRecord,
-  deps: Pick<AuthRouteDeps, 'sessions' | 'cookie' | 'audit' | 'users'>,
+  deps: Pick<AuthRouteDeps, 'sessions' | 'cookie' | 'audit' | 'users' | 'realtime'>,
 ): void {
   if (user.status !== 'active') throw forbidden();
   const previous = request.cookies[deps.cookie.name];
-  if (previous) deps.sessions.delete(previous);
+  if (previous) {
+    deps.sessions.delete(previous);
+    deps.realtime.sessionEnded(previous);
+  }
   setSessionCookie(reply, deps.cookie, deps.sessions.create(user.id));
   deps.users.touch(user.id);
   deps.audit.record(user.id, 'login', { kind: 'user', id: user.id });
@@ -120,7 +126,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   }
 
   app.post('/api/auth/logout', { config: { allowPending: true } }, async (request, reply) => {
-    if (request.sessionToken) deps.sessions.delete(request.sessionToken);
+    if (request.sessionToken) {
+      deps.sessions.delete(request.sessionToken);
+      deps.realtime.sessionEnded(request.sessionToken);
+    }
     clearSessionCookie(reply, deps.cookie);
     if (request.user) deps.audit.record(request.user.id, 'logout', { kind: 'user', id: request.user.id });
     return reply.status(204).send();
@@ -139,7 +148,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       throw new HttpError(403, 'REAUTH_REQUIRED', 'Por segurança, entre de novo para apagar a conta.');
     }
     const result = deps.accounts.deleteAccount(user.id);
-    if (result) auditDeletedAccount(deps.audit, null, result);
+    if (result) {
+      auditDeletedAccount(deps.audit, null, result);
+      deps.realtime.accountDeleted(user.id, result);
+    }
     deps.suggestions.delete(user.id);
     clearSessionCookie(reply, deps.cookie);
     return reply.status(204).send();

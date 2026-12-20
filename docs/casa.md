@@ -158,6 +158,21 @@ Siga na ordem e pare no primeiro item que falhar.
    - restaure numa pasta temporária (ver "Restaurar") e confira o `integrity_check`.
 8. **Reinício:** depois de reiniciar o Mac e fazer login, o app volta sozinho.
 
+### Tempo real (desde a Fase 3a)
+Com as duas contas no mesmo grupo, uma no Mac e a outra no celular (ou numa janela anônima):
+1. **Sem recarregar.** Numa conta, crie, edite, arraste, redimensione e apague uma tarefa, e use o "Resetar quadro". A outra vê cada mudança sem recarregar a página.
+2. **Animação no celular.** No celular, a tarefa desliza até o lugar novo, e a tarefa nova entra com um fade. Se o celular estiver com "Reduzir movimento" ligado, a mudança aparece sem animação.
+3. **Queda de rede.** Desligue o Wi-Fi do celular por uns 10 s, faça uma mudança no Mac nesse meio-tempo e religue o Wi-Fi.
+   - "Reconectando…" aparece no cabeçalho e some sozinho.
+   - A mudança feita durante a queda aparece, e o quadro fica igual ao do Mac.
+4. **Remoção.** Com a conta que criou o grupo, remova a outra em "Pessoas do grupo". O grupo some do menu dela na hora, e ela volta para o "Meu quadro".
+   - Depois, convide de novo, se quiserem continuar no grupo: a remoção pelo dono não bloqueia o reconvite.
+   - Não teste com a outra pessoa **saindo** do grupo. Sair bloqueia o reconvite pelo mesmo dono por 30 dias.
+5. **A conexão no DevTools** (Network > WS):
+   - `wss://quadro.<tailnet>.ts.net/ws` fica aberta, e as mensagens chegam na aba Messages;
+   - o status pode aparecer como 101 ou, se a conexão for por HTTP/2, como 200. Os dois estão certos;
+   - o console não mostra violação de CSP.
+
 Registre o resultado na seção "Andamento" do `docs/roteiro.md`.
 
 ## No dia a dia

@@ -10,6 +10,8 @@ import { PrivacyPage } from './components/privacy/PrivacyPage';
 import { systemClock } from './lib/clock';
 import { resolveClock } from './lib/devToday';
 import { parseLoginOutcome, withoutLoginParam } from './lib/login';
+import { browserConnect } from './realtime/boardSocket';
+import { SocketProvider } from './realtime/SocketContext';
 import './styles/app.css';
 
 const container = document.getElementById('root');
@@ -28,12 +30,14 @@ createRoot(container).render(
   <StrictMode>
     <QueryClientProvider client={createQueryClient()}>
       <ApiProvider client={createApiClient()}>
-        {/* Sem roteador: a privacidade é a única outra página, e abre sem login (nem pergunta quem está logado). */}
-        {window.location.pathname === PRIVACY_PATH ? (
-          <PrivacyPage />
-        ) : (
-          <Shell clock={clock} loginOutcome={loginOutcome} next={here} />
-        )}
+        <SocketProvider connect={browserConnect}>
+          {/* Sem roteador: a privacidade é a única outra página, e abre sem login (nem pergunta quem está logado). */}
+          {window.location.pathname === PRIVACY_PATH ? (
+            <PrivacyPage />
+          ) : (
+            <Shell clock={clock} loginOutcome={loginOutcome} next={here} />
+          )}
+        </SocketProvider>
       </ApiProvider>
     </QueryClientProvider>
   </StrictMode>,

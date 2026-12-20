@@ -15,11 +15,12 @@ import { requireMember } from '../auth/access';
 import { HttpError, forbidden, notFound, tooManyRequests } from '../http/errors';
 import type { Limiters } from '../http/rateLimit';
 import { validate } from '../http/validate';
+import type { RealtimeNotifier } from '../realtime/notifier';
 import type { AuditRepository } from '../repositories/auditRepository';
 import type { BoardRepository, InviteOutcome } from '../repositories/boardRepository';
 import type { TaskStore } from '../repositories/taskRepository';
 import { hasProfile, type UserRecord, type UserRepository } from '../repositories/userRepository';
-import { withMoveErrors } from './tasks';
+import { setBoardVersion, withMoveErrors } from './tasks';
 
 export interface BoardRouteDeps {
   boards: BoardRepository;
@@ -27,6 +28,8 @@ export interface BoardRouteDeps {
   users: UserRepository;
   audit: AuditRepository;
   limits: Pick<Limiters, 'groupCreate' | 'invite'>;
+  /** Revogação e `members.changed`, depois do commit. */
+  realtime: Pick<RealtimeNotifier, 'membersChanged' | 'memberRemoved' | 'boardDeleted'>;
 }
 
 /** Handle inexistente, conta desativada ou sem perfil: a mesma resposta (não revela quem existe). */
@@ -66,6 +69,7 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     const { name } = validate(boardInputSchema, request.body);
     deps.boards.rename(boardId, name);
     deps.audit.record(user.id, 'board.rename', { kind: 'board', id: boardId });
+    deps.realtime.membersChanged([boardId]);
     const board = deps.boards.get(boardId);
     if (!board) throw notFound('Quadro não encontrado');
     return { id: board.id, name: board.name, kind: board.kind, role: membership.role };
@@ -80,16 +84,20 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     }
     deps.boards.delete(boardId);
     deps.audit.record(user.id, 'board.delete', { kind: 'board', id: boardId });
+    deps.realtime.boardDeleted(boardId);
     return reply.status(204).send();
   });
 
   // ---------- Tarefas do quadro ----------
 
-  app.get('/api/boards/:boardId/tasks', async (request): Promise<TaskListResponse> => {
+  app.get('/api/boards/:boardId/tasks', async (request, reply): Promise<TaskListResponse> => {
     const user = userOf(request);
     const { boardId } = validate(boardIdParamsSchema, request.params);
     requireMember(deps.boards, boardId, user.id);
-    return { tasks: deps.store.forBoard(boardId, user.id).list() };
+    const repo = deps.store.forBoard(boardId, user.id);
+    const tasks = repo.list();
+    setBoardVersion(reply, repo);
+    return { tasks };
   });
 
   app.post('/api/boards/:boardId/tasks', async (request, reply) => {
@@ -97,15 +105,20 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     const { boardId } = validate(boardIdParamsSchema, request.params);
     requireMember(deps.boards, boardId, user.id);
     const input = validate(createTaskSchema, request.body);
-    const task = withMoveErrors(() => deps.store.forBoard(boardId, user.id).create(input));
+    const repo = deps.store.forBoard(boardId, user.id);
+    const task = withMoveErrors(() => repo.create(input));
+    setBoardVersion(reply, repo);
     return reply.status(201).send(task);
   });
 
-  app.post('/api/boards/:boardId/reset', async (request): Promise<ResetResponse> => {
+  app.post('/api/boards/:boardId/reset', async (request, reply): Promise<ResetResponse> => {
     const user = userOf(request);
     const { boardId } = validate(boardIdParamsSchema, request.params);
     requireMember(deps.boards, boardId, user.id);
-    return deps.store.forBoard(boardId, user.id).reset();
+    const repo = deps.store.forBoard(boardId, user.id);
+    const result = repo.reset();
+    setBoardVersion(reply, repo);
+    return result;
   });
 
   // ---------- Membros e convites ----------
@@ -134,6 +147,7 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     const outcome = deps.boards.invite(boardId, user.id, invitee.id);
     if (outcome !== 'created') throw new HttpError(409, 'CONFLICT', INVITE_REFUSALS[outcome]);
     deps.audit.record(user.id, 'invite.create', { kind: 'board', id: boardId });
+    deps.realtime.membersChanged([boardId]);
     const member = deps.boards.members(boardId).find((m) => m.userId === invitee.id);
     return reply.status(201).send(member);
   });
@@ -150,11 +164,14 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
       // Quem sai não recebe outro convite do dono por 30 dias.
       deps.boards.leave(boardId, userId);
       deps.audit.record(user.id, 'member.leave', { kind: 'board', id: boardId });
+      // As outras abas dela neste quadro fecham com 4003, como numa remoção.
+      deps.realtime.memberRemoved(boardId, userId);
       return reply.status(204).send();
     }
     if (membership.role !== 'owner') throw forbidden();
     if (!deps.boards.removeMember(boardId, userId)) throw notFound('Essa pessoa não está no quadro');
     deps.audit.record(user.id, 'member.remove', { kind: 'board', id: boardId });
+    deps.realtime.memberRemoved(boardId, userId);
     return reply.status(204).send();
   });
 }

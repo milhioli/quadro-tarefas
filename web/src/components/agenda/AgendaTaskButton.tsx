@@ -8,10 +8,10 @@ export interface AgendaTaskButtonProps {
   timeLabel?: string;
 }
 
-/** Tarefa na agenda mobile: toque abre a edição (no mobile não há arraste). */
+/** Tarefa na agenda mobile: toque abre a edição (no mobile não há arraste). O `data-task-id` é do `useFlip`. */
 export function AgendaTaskButton({ task, onOpen, timeLabel }: AgendaTaskButtonProps) {
   return (
-    <button type="button" className="agenda-task" onClick={() => onOpen(task.id)}>
+    <button type="button" className="agenda-task" data-task-id={task.id} onClick={() => onOpen(task.id)}>
       {timeLabel ? (
         <>
           <span className="agenda-task__time">{timeLabel}</span>{' '}

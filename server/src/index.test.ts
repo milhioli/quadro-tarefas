@@ -141,6 +141,8 @@ describe('main', () => {
       const page = await app.inject({ method: 'GET', url: '/privacidade', headers: { host: 'quadro.exemplo.com' } });
       expect(page.statusCode).toBe(200);
       expect(page.headers['content-security-policy']).toContain("script-src 'self'");
+      // O WebSocket do app entra no connect-src pelo APP_ORIGIN (wss com https).
+      expect(page.headers['content-security-policy']).toContain("connect-src 'self' wss://quadro.exemplo.com;");
       const health = await app.inject({ method: 'GET', url: '/api/health', headers: { host: 'quadro.exemplo.com' } });
       expect(health.statusCode).toBe(200);
       // O loopback não é exceção: o HEALTHCHECK do contêiner manda o Host público.

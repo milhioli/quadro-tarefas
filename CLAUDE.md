@@ -1,6 +1,6 @@
 # Quadro de tarefas
 
-Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Os quadros e a conta ficam num menu lateral, fechado por padrão. Em cada quadro: deck de tarefas à esquerda (recolhível) e quadro à direita, com colunas de segunda a domingo (dias 0 a 6; sábado e domingo entraram depois, como 5 e 6) e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). No sábado e no domingo, o quadro mostra a semana que termina. Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist. No modal, "Repetir também em" cria cópias independentes da tarefa em outros dias, no mesmo horário (não há recorrência ligada).
+Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O que uma pessoa faz num quadro aparece para as outras sem recarregar (tempo real, Fase 3a; ver "Tempo real"). O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Os quadros e a conta ficam num menu lateral, fechado por padrão. Em cada quadro: deck de tarefas à esquerda (recolhível) e quadro à direita, com colunas de segunda a domingo (dias 0 a 6; sábado e domingo entraram depois, como 5 e 6) e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). No sábado e no domingo, o quadro mostra a semana que termina. Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist. No modal, "Repetir também em" cria cópias independentes da tarefa em outros dias, no mesmo horário (não há recorrência ligada).
 
 - O repositório usa npm workspaces: `shared/` (regras puras e zod), `server/` (Fastify + `node:sqlite`) e `web/` (React + Vite).
 - Exige Node ≥ 24.
@@ -23,8 +23,9 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - `sax` 1.6.1 e `ical.js` 2.2.1 (agenda da Apple);
   - `openid-client` 6.8.9, com `oauth4webapi` 3.8.8 e `jose` fixado em 6.2.15 por `overrides` na raiz (login Google);
   - `@fastify/cookie` 11.1.5 (lê o cookie da sessão).
+  - `ws` 8.23.4 (o WebSocket do tempo real, Fase 3a; parseia frames de clientes não confiáveis), com `@types/ws` 8.18.2 só em desenvolvimento. Nunca instale os opcionais nativos `bufferutil` e `utf-8-validate`. A régua da versão é a do `docs/fase-3a.md`: a mais nova com pelo menos 14 dias, salvo correção de segurança numa mais nova, com o diff do pacote lido por inteiro.
   - O `tsx` 4.23.15 também é dependência de runtime do `server` (roda o TypeScript em produção: `node --import tsx`).
-  - Limites de taxa e estáticos são código próprio (`server/src/http/rateLimit.ts` e `webDist.ts`): nada de `@fastify/rate-limit` nem `@fastify/static`.
+  - Limites de taxa, estáticos e WebSocket são código próprio (`server/src/http/rateLimit.ts`, `webDist.ts` e `server/src/realtime/`): nada de `@fastify/rate-limit`, `@fastify/static` nem `@fastify/websocket`.
 - `new Date()` sem argumento só pode aparecer em `server/src/clock.ts` e `web/src/lib/clock.ts`, inclusive nos testes. Para datas fixas use `new Date(2026, 10, 13, 12)` ou `fixedClock(...)`. Menções em texto neste arquivo e em `docs/` não contam.
 - Estes termos devem ter 0 ocorrências:
   - `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval(` e `new Function`
@@ -137,6 +138,85 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
 - O guard confere o `Host` por igualdade (`127.0.0.1`/`localhost` × `3001`/`5173`; no deploy, só o host do `APP_ORIGIN`) e o `Origin` contra uma allowlist. Ele lê sempre o header `Host` cru, nunca `request.hostname`. O proxy do Vite usa `changeOrigin: false`.
 - `GET /api/me` responde 200 com `{user: null}` sem sessão, e não 401: o Chromium escreveria o 401 no console, e a fixture do E2E reprovaria as jornadas.
 
+## Tempo real (Fase 3a; o plano é `docs/fase-3a.md`)
+- **Desenho:** o WebSocket em `/ws` só entrega eventos do servidor, e toda mutação continua por HTTP. O banco é a fonte da verdade: cada quadro tem um `version`, que sobe exatamente 1 a cada mudança nas tarefas. Membros, nome e dono não mexem nele. Sem CRDT, e com um processo só: o `BoardHub` fica na memória.
+- **Borda fechada:** o `/ws` é a segunda porta de entrada, fora da tabela de rotas do Fastify (`server/src/realtime/wsServer.ts`, `ws` com `noServer`).
+  - Ele é o **único** ouvinte de `upgrade` do servidor, e qualquer outro caminho de upgrade dá 404. O `wsServer.test.ts` trava as duas coisas. Não registre outro ouvinte.
+  - A ordem do upgrade é fixa. Uma recusa é uma resposta HTTP sem corpo:
+    1. caminho exatamente `/ws` (404);
+    2. `GET` com `Upgrade: websocket` (400);
+    3. limite por IP, só atrás do proxy (429);
+    4. `Host` (403);
+    5. `Origin` presente e exata (403), **antes de ler o cookie**;
+    6. sessão (401; perfil pendente, 403);
+    7. limite por sessão (429);
+    8. tetos (429);
+    9. handshake.
+  - A API `WebSocket` do navegador não manda header, então o `X-Quadro-Client` não se aplica. A defesa é a `Origin` exata mais o cookie.
+  - Opções do `ws`: `maxPayload` de 1 KiB, `perMessageDeflate: false`, `clientTracking: false`, `autoPong: false` e `closeTimeout` de 5 s.
+  - Nada pode derrubar o processo: todo socket tem ouvinte de `error`, e o upgrade, as mensagens e a varredura ficam em `try/catch`.
+- **Protocolo** (`shared/src/events.ts`):
+  - O cliente só manda `{t:'sub', boardId}`, no máximo 30 por minuto por socket. Cada socket assina um quadro, e um `sub` novo troca o anterior.
+  - O servidor manda `ready`, `task.created`, `task.updated` (também no redimensionar), `task.deleted`, `positions` (arraste, troca e reset) e `members.changed` (sem versão).
+  - Todo evento leva `boardId`. O cliente valida com zod e descarta o que não for do quadro assinado, inclusive tarefa de outro quadro.
+- **Códigos de fechamento (`WS_CLOSE`):**
+  - 4001: sessão encerrada;
+  - 4003: removido do quadro;
+  - 4004: sem acesso (a mesma resposta do 404);
+  - 4008: excesso, que pode ser mensagens demais **ou** o quadro cheio (200 inscritos);
+  - 4400: mensagem inválida;
+  - 1009: mensagem grande demais;
+  - 1001: o servidor está desligando.
+- **Versão no HTTP:** o `X-Quadro-Board-Version` vai só nas respostas 2xx do `GET` da lista e das 5 mutações de tarefa. Nenhum corpo muda. A lista e a versão são lidas no mesmo bloco síncrono.
+- **Publicação:** o `createTaskStore` publica **depois** do commit.
+  - Um 409, um rollback ou uma mutação sem efeito não publica nem sobe a versão. Uma falha ao publicar não muda a resposta HTTP.
+  - O evento é serializado uma vez só, num `Buffer`. Quem tem mais de 1 MiB na fila de saída leva `terminate()`, e não `close`, porque o frame de fechamento entraria na mesma fila.
+- **Invariante do registro:** só entra no `BoardHub` quem está no registro de conexões (`connections.ts`), e sair do registro é o primeiro passo de qualquer fechamento.
+  - A vaga é reservada no upgrade, antes do handshake. Um socket que ainda não assinou nada também conta e também é derrubado.
+  - Tetos: 20 sockets por sessão, 50 por pessoa, 100 por IP (só atrás do proxy), 5 000 no total e 200 por quadro.
+- **Revogação na hora:** toda rota ou rotina que tira acesso chama o `RealtimeNotifier` (`server/src/realtime/notifier.ts`) depois do commit. **Um caminho novo que tire acesso também precisa chamá-lo.**
+
+  | Ação | Notificação | Efeito |
+  |---|---|---|
+  | remover alguém do grupo, ou sair dele | `memberRemoved` | 4003 |
+  | apagar o quadro | `boardDeleted` | 4004 |
+  | logout, ou login por cima da sessão | `sessionEnded` | 4001 nas conexões daquela sessão |
+  | desativar a conta | `userDisabled` | 4001 em todas as conexões da pessoa |
+  | apagar a conta (rota, admin ou retenção) | `accountDeleted` | 4001 em todas as conexões da pessoa |
+  | mudar membros, nome ou dono | `membersChanged` | evento `members.changed` |
+
+  - A varredura, a cada 30 s, é a rede de segurança. Ela manda o ping, revalida a sessão com `isSessionStillValid` (só lê e não estende o prazo) e reconfere o vínculo com o quadro (4004).
+- **Log:** só `{ws:'upgrade', status}`, `{ws:'close', code}` e `{ws, kind}`. Nunca IP, cookie, `Origin`, quadro nem headers: o `tailscale serve` põe o e-mail da pessoa em `Tailscale-User-*`.
+- **IP:** o `clientIp` (`realtime/clientIp.ts`) só lê o `X-Forwarded-For` atrás do proxy e com o `remoteAddress` no loopback. Ele ignora `X-Real-IP`, `Forwarded` e `Tailscale-*`, e a paridade com o `request.ip` do Fastify é testada.
+- **Cliente** (`web/src/realtime/`):
+  - O cache das tarefas é a foto `{tasks, version}`, e as regras de versão são funções puras (`boardSync.ts`):
+
+    | O que chegou | Versão | O que o cliente faz |
+    |---|---|---|
+    | evento | `local + 1` | aplica |
+    | evento | `<= local` | ignora |
+    | evento | mais à frente | refaz o GET |
+    | `ready` | igual | ignora |
+    | `ready` | mais nova | refaz o GET |
+    | `ready` | mais velha | troca a foto |
+
+  - O `boardSocket.ts` não usa React. O backoff vai de 1 s a 30 s, com jitter, e só zera ao receber o `ready`. O socket não abre offline e reconecta no `online` e quando a aba volta a ficar visível.
+  - O que o cliente faz em cada código:
+    - 4001: pergunta o `/api/me`;
+    - 4003 e 4004: para o socket, tira o quadro da lista e apaga o cache dele quando o `App` desmonta;
+    - os outros: reconecta.
+  - O `useBoardSocket` fica no topo do `App` e devolve um store externo com o status. Só o `ConnectionNotice` o lê, e mostra "Reconectando…" depois de 3 s sem conexão.
+  - No celular, o `useFlip` anima com `element.animate`, que a CSP permite. Com `prefers-reduced-motion`, não anima.
+  - O `resetSession` preserva só as consultas públicas (`me`, métodos de login e `info`). Não ponha nessa lista consulta com dado de conta.
+- **CSP e proxies:**
+  - A CSP é `connect-src 'self' ws(s)://<host do APP_ORIGIN>`, montada só a partir do `APP_ORIGIN`, nunca do `Host`.
+  - No dev, o proxy do Vite tem `'/ws'` com `ws: true` e `changeOrigin: false`.
+  - No Caddy, o `/ws` fica fora da compressão.
+- **Testes:**
+  - O `createTestApp` aceita `realtime`. O padrão é sem o timer do ping, e o teste chama `app.realtime.sweep()`.
+  - No servidor, use `server/test/helpers/wsClient.ts` (`ws` real numa porta efêmera) ou o `fakeRealtimeSocket.ts`.
+  - No web, use o `createFakeSocketServer` (`web/src/test/fakeSocket.ts`) pela opção `connect` do `renderWithProviders`. Sem `SocketProvider`, o tempo real fica desligado.
+
 ## Produção e deploy (Fase 2b; o plano é `docs/fase-2b.md`, o passo a passo é `docs/deploy.md`)
 - **Modo público** (`server/src/deployMode.ts`): só com `NODE_ENV=production` **e** `APP_ORIGIN` em `https:`. Um sinal sem o outro faz o servidor recusar a subida.
   - Ele recusa subir sem `GOOGLE_*`, `QUADRO_ADMIN_EMAIL`, `QUADRO_CONTACT_EMAIL`, `QUADRO_OPERATOR_NAME` e um `DB_PATH` explícito. Também recusa `NODE_TLS_REJECT_UNAUTHORIZED=0`, `--agenda` e qualquer `ICLOUD_*`. A agenda por pessoa é da Fase 4.
@@ -198,3 +278,14 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - O jsdom não faz layout: para testar o redimensionar, faça stub do `getBoundingClientRect` da `<td>`. Veja `TaskCard.test.tsx`.
 - A borda de redimensionar (`.task-card__resize`) dá `stopPropagation` no `pointerdown` para não acionar o `PointerSensor` do dnd-kit. Não mova esse handler para o `div` do cartão.
 - Uma bolinha de feriado dentro de outro elemento clicável (ex.: aba de dia) usa `<HolidayDots decorative />`, porque botão dentro de botão é inválido.
+- **Tempo real e TanStack Query:**
+  - A consulta avisa um componente só quando muda uma propriedade que ele leu.
+  - Um `removeQueries` com observador montado destrói a consulta com um cancelamento silencioso, e ela fica pendente para sempre. Um redesenho depois disso recria a consulta e busca de novo, o que vira 401 no console depois do logout.
+  - Por isso, o `useBoardSocket` só apaga o cache do quadro perdido (4003 e 4004), e só zera a sessão no 4001, quando o `App` desmonta.
+- **Status do socket fora do estado do React:** um `setState` no `App` durante o logout redesenharia o quadro com o cache já zerado e faria GETs com 401. O status fica no store externo (`createSocketStatusStore`), e só o `ConnectionNotice` o lê.
+- **StrictMode no dev:** o efeito monta duas vezes, e o Chromium avisa "WebSocket is closed before the connection is established". É aviso, e não erro: não reprova o E2E nem aparece no `producao`.
+- **Queda de rede no E2E** (`e2e/tempo-real.spec.ts`):
+  - O `page.routeWebSocket` abre a conexão real de dentro da página, com a mesma `Origin` e o mesmo cookie, e o teste derruba a conexão por ele, junto do `context.setOffline`.
+  - O `close` e o `send` do `WebSocketRoute` engolem erros.
+  - O teste aceita só o `net::ERR_INTERNET_DISCONNECTED` no console da pessoa que caiu.
+  - O `watchRealtime` (`e2e/fixtures.ts`) conta os `ready` por quadro, para provar que não houve reconexão a mais.

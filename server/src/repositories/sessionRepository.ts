@@ -35,6 +35,12 @@ export interface SessionRepository {
   deleteForUser(userId: number): void;
   /** Quando a sessão do token foi criada (reautenticação de ações sensíveis), ou null. */
   createdAt(token: string): string | null;
+  /**
+   * A sessão (pelo sha256 do token) ainda vale e é dessa pessoa? Só lê: não
+   * renova o prazo nem apaga nada. É a revalidação do WebSocket, para uma aba
+   * esquecida aberta não manter a sessão viva para sempre.
+   */
+  isValid(tokenHash: string, userId: number): boolean;
 }
 
 export function createSessionRepository(db: DatabaseSync, now: Now): SessionRepository {
@@ -92,6 +98,13 @@ export function createSessionRepository(db: DatabaseSync, now: Now): SessionRepo
       if (!TOKEN_PATTERN.test(token)) return null;
       const row = statements.get.get(hashSessionToken(token)) as unknown as SessionRow | undefined;
       return row ? row.created_at : null;
+    },
+
+    isValid(tokenHash, userId) {
+      const row = statements.get.get(tokenHash) as unknown as SessionRow | undefined;
+      if (!row || row.user_id !== userId) return false;
+      const at = now().getTime();
+      return at < Date.parse(row.expires_at) && at < Date.parse(row.created_at) + SESSION_MAX_MS;
     },
   };
 }

@@ -9,5 +9,7 @@ describe('@quadro/shared', () => {
     expect(typeof shared.planMove).toBe('function');
     expect(typeof shared.validateRichDoc).toBe('function');
     expect(typeof shared.createTaskSchema.parse).toBe('function');
+    expect(shared.WS_PATH).toBe('/ws');
+    expect(typeof shared.parseServerEvent).toBe('function');
   });
 });

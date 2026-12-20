@@ -71,6 +71,18 @@ body {
   min-width: 0;
 }
 
+/* Aviso de conexão do tempo real: discreto, ao lado do nome do quadro. */
+.connection-notice {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.connection-notice:empty {
+  /* Vazio não ocupa o espaço entre os itens do cabeçalho, mas continua no DOM (a região viva). */
+  margin-left: -8px;
+}
+
 .app-title {
   max-width: 240px;
   margin: 0;

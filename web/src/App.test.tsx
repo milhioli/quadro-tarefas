@@ -1,9 +1,12 @@
+import { WS_CLOSE } from '@quadro/shared';
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { App, announcements, resetNoticeText } from './App';
 import { ApiError } from './api/client';
+import { LOGGED_OUT, resetSession } from './api/queries';
 import { fixedClock } from './lib/clock';
 import { createFakeApi, makeTask } from './test/fakeApi';
+import { createFakeSocketServer } from './test/fakeSocket';
 import { renderWithProviders } from './test/render';
 import { setViewport } from './test/viewport';
 
@@ -294,6 +297,67 @@ describe('App — celular', () => {
     act(() => setViewport('desktop'));
     expect(await screen.findByRole('table')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Visualização' })).not.toBeInTheDocument();
+  });
+});
+
+describe('App — tempo real', () => {
+  it('uma tarefa criada por outra pessoa aparece sem recarregar', async () => {
+    const server = createFakeSocketServer();
+    const api = createFakeApi([makeTask({ id: 1, title: 'No deck' })]);
+    renderWithProviders(<App clock={clock} />, { api, connect: server.connect });
+    await screen.findByRole('region', { name: 'Tarefas (1)' });
+    act(() => server.last().open());
+    expect(server.last().messages()).toEqual([{ t: 'sub', boardId: 1 }]);
+
+    act(() => server.last().receive({ t: 'ready', boardId: 1, version: api.versionOf(1) }));
+    act(() =>
+      server.last().receive({
+        t: 'task.created',
+        boardId: 1,
+        task: makeTask({ id: 50, title: 'Da outra pessoa' }),
+        version: api.versionOf(1) + 1,
+      }),
+    );
+    const deck = await screen.findByRole('region', { name: 'Tarefas (2)' });
+    expect(within(deck).getByRole('button', { name: /Da outra pessoa/ })).toBeInTheDocument();
+    expect(api.calls.filter((c) => c.method === 'listTasks')).toHaveLength(1);
+  });
+
+  it('com o cache já zerado (logout), a queda do socket não faz o App buscar as tarefas de novo (seria 401)', async () => {
+    const server = createFakeSocketServer();
+    const api = createFakeApi([makeTask({ id: 1, title: 'No deck' })]);
+    const { queryClient } = renderWithProviders(<App clock={clock} />, { api, connect: server.connect });
+    await screen.findByRole('region', { name: 'Tarefas (1)' });
+    act(() => server.last().open());
+    const reads = () => api.calls.filter((c) => c.method === 'listTasks' || c.method === 'listCalendarEvents').length;
+    const before = reads();
+    // O onSuccess do logout zera o cache antes de o Shell desmontar o App; o 4001 chega logo depois.
+    act(() => resetSession(queryClient, LOGGED_OUT));
+    act(() => server.last().serverClose(1006));
+    act(() => server.last().serverClose(WS_CLOSE.SESSION_ENDED));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect(reads()).toBe(before);
+  });
+
+  it('"Reconectando…" aparece no cabeçalho depois de 3 s sem conexão e some ao reconectar', async () => {
+    const server = createFakeSocketServer();
+    renderWithProviders(<App clock={clock} />, { api: createFakeApi(), connect: server.connect });
+    await screen.findByRole('region', { name: 'Tarefas (0)' });
+    act(() => server.last().open());
+    vi.useFakeTimers();
+    try {
+      act(() => server.last().serverClose(1006));
+      expect(screen.queryByText('Reconectando…')).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(3000));
+      const notice = within(screen.getByRole('banner')).getByText('Reconectando…');
+      expect(notice).toHaveAttribute('aria-live', 'polite');
+      expect(notice).not.toHaveAttribute('role');
+      act(() => vi.advanceTimersByTime(30_000));
+      act(() => server.last().open());
+      expect(screen.queryByText('Reconectando…')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

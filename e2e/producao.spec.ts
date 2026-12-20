@@ -1,12 +1,15 @@
 import { expect, test } from './fixtures';
+import { PROD_PORT } from './ports';
 
 // Projeto `producao` (Fase 2b): o build do web servido pelo próprio Fastify, como no deploy.
 // É o único lugar em que a CSP estrita do HTML vale; um <style> inline ou um script de fora
 // apareceria como erro no console, e a fixture reprova o teste.
 
+// O connect-src leva o WebSocket do próprio app (Fase 3a), montado do APP_ORIGIN.
 const HTML_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
-  "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  `connect-src 'self' ws://127.0.0.1:${PROD_PORT}; ` +
+  "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 test.describe('build servido pelo Fastify', { tag: '@producao' }, () => {
   test('o HTML vem com a CSP estrita e sem cache; os assets com hash ficam em cache', async ({ request }) => {

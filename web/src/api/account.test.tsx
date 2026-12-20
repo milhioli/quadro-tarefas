@@ -46,7 +46,7 @@ describe('sessão', () => {
   it('sair apaga tudo da conta no cache e chama o aviso de saída', async () => {
     const { queryClient, wrapper } = setup();
     queryClient.setQueryData(ME_KEY, FAKE_ME);
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1, title: 'Da conta anterior' })]);
+    queryClient.setQueryData(tasksKey(1), { tasks: [makeTask({ id: 1, title: 'Da conta anterior' })], version: 1 });
     const onLoggedOut = vi.fn();
     const { result } = renderHook(() => useLogout(onLoggedOut), { wrapper });
     await act(() => result.current.mutateAsync());
@@ -57,7 +57,7 @@ describe('sessão', () => {
 
   it('o login de desenvolvimento também zera o cache: é outra conta', async () => {
     const { queryClient, wrapper } = setup();
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1 })]);
+    queryClient.setQueryData(tasksKey(1), { tasks: [makeTask({ id: 1 })], version: 1 });
     const { result } = renderHook(() => useDevLogin(), { wrapper });
     await act(() => result.current.mutateAsync('bia@example.com'));
     expect(queryClient.getQueryData(ME_KEY)).toEqual({ user: null, pendingProfile: { suggestedName: 'bia' } });
@@ -90,15 +90,15 @@ describe('quadros', () => {
     const { api, wrapper, queryClient } = setup();
     api.setBoards([PERSONAL_BOARD, GROUP]);
     queryClient.setQueryData(BOARDS_KEY, [PERSONAL_BOARD, GROUP]);
-    queryClient.setQueryData(tasksKey(9), [makeTask({ id: 3, boardId: 9 })]);
+    queryClient.setQueryData(tasksKey(9), { tasks: [makeTask({ id: 3, boardId: 9 })], version: 1 });
     queryClient.setQueryData(membersKey(9), []);
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1 })]);
+    queryClient.setQueryData(tasksKey(1), { tasks: [makeTask({ id: 1 })], version: 1 });
     const { result } = renderHook(() => useDeleteBoard(9), { wrapper });
     await act(() => result.current.mutateAsync());
     expect(queryClient.getQueryData(BOARDS_KEY)).toEqual([PERSONAL_BOARD]);
     expect(queryClient.getQueryData(tasksKey(9))).toBeUndefined();
     expect(queryClient.getQueryData(membersKey(9))).toBeUndefined();
-    expect(queryClient.getQueryData(tasksKey(1))).toHaveLength(1);
+    expect(queryClient.getQueryData<{ tasks: unknown[] }>(tasksKey(1))?.tasks).toHaveLength(1);
   });
 });
 
@@ -164,7 +164,7 @@ describe('conta: informação pública e apagar a conta', () => {
   it('apagar a conta zera o cache, grava o me sem sessão e chama o aviso', async () => {
     const { api, queryClient, wrapper } = setup();
     api.setMe({ ...FAKE_ME, user: { ...FAKE_ME.user!, role: 'user' } });
-    queryClient.setQueryData(tasksKey(1), [makeTask({ id: 1, title: 'Da conta apagada' })]);
+    queryClient.setQueryData(tasksKey(1), { tasks: [makeTask({ id: 1, title: 'Da conta apagada' })], version: 1 });
     const onDeleted = vi.fn();
     const { result } = renderHook(() => useDeleteAccount(onDeleted), { wrapper });
     await act(() => result.current.mutateAsync());

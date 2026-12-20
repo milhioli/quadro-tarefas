@@ -14,6 +14,11 @@ describe('AgendaTaskButton', () => {
     expect(onOpen).toHaveBeenCalledWith(3);
   });
 
+  it('leva o id da tarefa em data-task-id (é por ele que a animação acha o cartão)', () => {
+    render(<AgendaTaskButton task={makeTask({ id: 42, title: 'Ler' })} onOpen={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Ler' })).toHaveAttribute('data-task-id', '42');
+  });
+
   it('sem horário mostra só o cartão', () => {
     render(<AgendaTaskButton task={makeTask({ id: 1, title: 'Ler' })} onOpen={() => {}} />);
     expect(screen.getByRole('button', { name: 'Ler' })).toBeInTheDocument();

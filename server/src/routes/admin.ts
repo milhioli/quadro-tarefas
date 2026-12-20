@@ -4,6 +4,7 @@ import { HttpError, forbidden, notFound, routeNotFound } from '../http/errors';
 import { hasClientHeader } from '../http/guard';
 import { validate } from '../http/validate';
 import type { NameSuggestions } from '../auth/nameSuggestions';
+import type { RealtimeNotifier } from '../realtime/notifier';
 import { auditDeletedAccount, type AccountRepository } from '../repositories/accountRepository';
 import type { AuditRepository } from '../repositories/auditRepository';
 import type { UserRecord, UserRepository } from '../repositories/userRepository';
@@ -13,6 +14,8 @@ export interface AdminRouteDeps {
   audit: AuditRepository;
   accounts: AccountRepository;
   suggestions: NameSuggestions;
+  /** Derruba as conexões de tempo real da conta desativada ou apagada, depois do commit. */
+  realtime: Pick<RealtimeNotifier, 'userDisabled' | 'accountDeleted'>;
 }
 
 /**
@@ -45,6 +48,8 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminRouteDeps):
       if (deps.users.setStatus(userId, status)) {
         deps.audit.record(self.id, status === 'disabled' ? 'user.disable' : 'user.enable', { kind: 'user', id: userId });
       }
+      // Mesmo sem mudança (já estava desativada): fechar o que ainda estiver aberto não custa nada.
+      if (status === 'disabled') deps.realtime.userDisabled(userId);
       return reply.status(204).send();
     });
   }
@@ -62,7 +67,10 @@ export function registerAdminRoutes(app: FastifyInstance, deps: AdminRouteDeps):
       throw new HttpError(409, 'CONFLICT', 'Desative a conta antes de apagar');
     }
     const result = deps.accounts.deleteAccount(userId);
-    if (result) auditDeletedAccount(deps.audit, self.id, result);
+    if (result) {
+      auditDeletedAccount(deps.audit, self.id, result);
+      deps.realtime.accountDeleted(userId, result);
+    }
     deps.suggestions.delete(userId);
     return reply.status(204).send();
   });

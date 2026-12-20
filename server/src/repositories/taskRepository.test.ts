@@ -1,7 +1,8 @@
-import { MoveError } from '@quadro/shared';
+import { MoveError, serverEventSchema, type RichDoc, type ServerEvent } from '@quadro/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTempDb, type TempDb } from '../../test/helpers/tempDb';
 import { fixedNow } from '../clock';
+import { LimitReachedError } from '../http/errors';
 import { createTaskStore, type TaskRepository } from './taskRepository';
 
 let temp: TempDb;
@@ -348,5 +349,141 @@ describe('TaskStore: tarefas por quadro', () => {
     expect(version(1)).toBe(start + 4);
     board.remove(a.id);
     expect(version(1)).toBe(start + 5);
+  });
+});
+
+describe('TaskStore: eventos de tempo real', () => {
+  const NOW = '2026-11-18T12:00:00.000Z';
+  const version = (boardId: number) =>
+    (temp.db.prepare('SELECT version FROM boards WHERE id = ?').get(boardId) as { version: number }).version;
+
+  function recordingStore(overrides: Parameters<typeof createTaskStore>[2] = {}) {
+    const events: Array<{ boardId: number; event: ServerEvent }> = [];
+    const store = createTaskStore(temp.db, fixedNow(NOW), overrides, (boardId, event) => {
+      events.push({ boardId, event });
+    });
+    return { store, events };
+  }
+
+  it('cada mutação publica exatamente um evento, com a versão nova (+1) e o boardId', () => {
+    const { store, events } = recordingStore();
+    const board = store.forBoard(1);
+    const start = version(1);
+
+    const a = board.create({ title: 'A' });
+    const b = board.create({ title: 'B', position: { kind: 'cell', day: 0, slot: 0 } });
+    board.update(a.id, { title: 'A2' });
+    board.move(a.id, { kind: 'cell', day: 1, slot: 1 });
+    board.reset();
+    board.remove(b.id);
+
+    expect(events.map(({ event }) => event.t)).toEqual([
+      'task.created',
+      'task.created',
+      'task.updated',
+      'positions',
+      'positions',
+      'task.deleted',
+    ]);
+    expect(events.every(({ boardId, event }) => boardId === 1 && event.boardId === 1)).toBe(true);
+    expect(events.map(({ event }) => ('version' in event ? event.version : null))).toEqual([
+      start + 1,
+      start + 2,
+      start + 3,
+      start + 4,
+      start + 5,
+      start + 6,
+    ]);
+    expect(board.version()).toBe(start + 6);
+  });
+
+  it('os eventos levam o mesmo formato do GET e passam no schema do shared', () => {
+    const { store, events } = recordingStore();
+    const board = store.forBoard(1);
+    const created = board.create({ title: 'A', span: 2, position: { kind: 'cell', day: 2, slot: 4 } });
+    const other = board.create({ title: 'B', span: 2, position: { kind: 'cell', day: 3, slot: 4 } });
+    board.move(created.id, { kind: 'cell', day: 3, slot: 4 });
+    board.remove(other.id);
+
+    for (const { event } of events) expect(serverEventSchema.safeParse(event).success, event.t).toBe(true);
+    expect(events[0]?.event).toEqual({ t: 'task.created', boardId: 1, task: created, version: expect.any(Number) });
+    // A troca: as duas tarefas mudam, e só os campos de posição vão no evento.
+    expect(events[2]?.event).toMatchObject({
+      t: 'positions',
+      changes: [
+        { id: created.id, day: 3, slot: 4, deckOrder: null },
+        { id: other.id, day: 2, slot: 4, deckOrder: null },
+      ],
+    });
+    expect(events[3]?.event).toMatchObject({ t: 'task.deleted', id: other.id });
+  });
+
+  it('o evento é publicado depois do commit: quem o recebe já lê o estado novo', () => {
+    const seen: Array<{ inTransaction: boolean; version: number; exists: boolean }> = [];
+    const store = createTaskStore(temp.db, fixedNow(NOW), {}, (boardId, event) => {
+      if (event.t !== 'task.created') return;
+      seen.push({
+        inTransaction: temp.db.isTransaction,
+        version: version(boardId),
+        exists: temp.db.prepare('SELECT 1 FROM tasks WHERE id = ?').get(event.task.id) !== undefined,
+      });
+    });
+    const task = store.forBoard(1).create({ title: 'A' });
+    expect(seen).toEqual([{ inTransaction: false, version: version(1), exists: true }]);
+    expect(task.title).toBe('A');
+  });
+
+  it('o que não muda nada não publica nem sobe a versão', () => {
+    const { store, events } = recordingStore();
+    const board = store.forBoard(1);
+    const a = board.create({ title: 'A' });
+    events.length = 0;
+    const start = version(1);
+
+    expect(board.update(9999, { title: 'X' })).toBeNull();
+    expect(board.remove(9999)).toBe(false);
+    board.move(a.id, { kind: 'deck' });
+    expect(board.reset()).toMatchObject({ moved: 0 });
+
+    expect(events).toEqual([]);
+    expect(version(1)).toBe(start);
+  });
+
+  it('erro desfaz tudo e não publica: faixa ocupada, teto de tarefas e conteúdo grande demais', () => {
+    const { store, events } = recordingStore({ maxTasksPerBoard: 2, maxContentBytesPerBoard: 200 });
+    const board = store.forBoard(1);
+    const a = board.create({ title: 'A', position: { kind: 'cell', day: 0, slot: 0 } });
+    board.create({ title: 'B' });
+    events.length = 0;
+    const start = version(1);
+
+    expect(() => board.create({ title: 'C' })).toThrow(LimitReachedError);
+    expect(() => board.update(a.id, { position: { kind: 'cell', day: 0, slot: 0 }, span: 40 })).toThrow();
+    const big = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x'.repeat(300) }] }] };
+    expect(() => board.update(a.id, { content: big as RichDoc })).toThrow(LimitReachedError);
+    const b = board.list().find((t) => t.title === 'B') as { id: number };
+    expect(() => board.move(b.id, { kind: 'cell', day: 0, slot: 33 })).not.toThrow();
+    events.length = 0;
+    expect(() => board.update(b.id, { span: 2 })).toThrow(MoveError);
+
+    expect(events).toEqual([]);
+    expect(version(1)).toBe(start + 1);
+  });
+
+  it('uma falha de quem publica não derruba a mutação', () => {
+    const store = createTaskStore(temp.db, fixedNow(NOW), {}, () => {
+      throw new Error('socket caiu');
+    });
+    const board = store.forBoard(1);
+    const a = board.create({ title: 'A' });
+    expect(board.update(a.id, { title: 'A2' })?.title).toBe('A2');
+    expect(board.move(a.id, { kind: 'cell', day: 0, slot: 0 })).toHaveLength(1);
+    expect(board.remove(a.id)).toBe(true);
+  });
+
+  it('version() devolve a versão atual, e 0 para um quadro que não existe', () => {
+    const { store } = recordingStore();
+    expect(store.forBoard(1).version()).toBe(version(1));
+    expect(store.forBoard(99999).version()).toBe(0);
   });
 });

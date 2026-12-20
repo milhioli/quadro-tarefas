@@ -101,4 +101,26 @@ describe('MobileAgenda', () => {
     await user.click(screen.getByRole('button', { name: 'Comprar pão' }));
     expect(onOpenTask).toHaveBeenCalledWith(3);
   });
+
+  it('quando chega uma tarefa nova (ex.: pelo tempo real), o cartão dela entra com animação', () => {
+    const animate = vi.fn((_keyframes: Keyframe[], _options?: KeyframeAnimationOptions) => ({
+      cancel: vi.fn(),
+      onfinish: null,
+      oncancel: null,
+    }));
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, writable: true, value: animate });
+    try {
+      const { rerender, onOpenTask, onCreateAt } = renderAgenda();
+      expect(animate).not.toHaveBeenCalled();
+      const next = [...tasks, makeTask({ id: 4, title: 'Nova', day: 1, slot: 6 })];
+      rerender(<MobileAgenda tasks={next} columns={columns} onOpenTask={onOpenTask} onCreateAt={onCreateAt} />);
+      const card = screen.getByRole('button', { name: '08:00 – 08:30 Nova' });
+      // No jsdom tudo mede 0: só o cartão novo anima (fade); os outros não saíram do lugar.
+      expect(animate).toHaveBeenCalledOnce();
+      expect(animate.mock.contexts[0]).toBe(card);
+      expect(animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
 });

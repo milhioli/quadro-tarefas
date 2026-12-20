@@ -50,8 +50,8 @@ const headersOf = (call: Call | undefined) => (call?.init.headers ?? {}) as Reco
 describe('createApiClient', () => {
   it('listTasks faz GET no quadro, sem corpo, sem Content-Type e sem o header de mutação', async () => {
     const { calls, fetch } = recorder(() => json({ tasks: [task] }));
-    const tasks = await createApiClient({ fetch }).listTasks(1);
-    expect(tasks).toEqual([task]);
+    const snapshot = await createApiClient({ fetch }).listTasks(1);
+    expect(snapshot).toEqual({ tasks: [task], version: null });
     expect(calls[0]?.url).toBe('/api/boards/1/tasks');
     expect(calls[0]?.init.method).toBe('GET');
     expect(calls[0]?.init.body).toBeUndefined();
@@ -63,7 +63,7 @@ describe('createApiClient', () => {
   it('createTask faz POST no quadro com JSON e X-Quadro-Client', async () => {
     const { calls, fetch } = recorder(() => json(task, 201));
     const created = await createApiClient({ fetch }).createTask(7, { title: 'Estudar', color: 'azul' });
-    expect(created).toEqual(task);
+    expect(created).toEqual({ data: task, version: null });
     expect(calls[0]?.url).toBe('/api/boards/7/tasks');
     expect(calls[0]?.init.method).toBe('POST');
     expect(calls[0]?.init.body).toBe(JSON.stringify({ title: 'Estudar', color: 'azul' }));
@@ -77,14 +77,14 @@ describe('createApiClient', () => {
   it('updateTask faz PATCH em /api/tasks/:id', async () => {
     const { calls, fetch } = recorder(() => json({ ...task, title: 'Novo' }));
     const updated = await createApiClient({ fetch }).updateTask(5, { title: 'Novo' });
-    expect(updated.title).toBe('Novo');
+    expect(updated.data.title).toBe('Novo');
     expect(calls[0]?.url).toBe('/api/tasks/5');
     expect(calls[0]?.init.method).toBe('PATCH');
   });
 
   it('deleteTask faz DELETE sem corpo nem Content-Type e aceita 204', async () => {
     const { calls, fetch } = recorder(() => new Response(null, { status: 204 }));
-    await expect(createApiClient({ fetch }).deleteTask(5)).resolves.toBeUndefined();
+    await expect(createApiClient({ fetch }).deleteTask(5)).resolves.toEqual({ version: null });
     expect(calls[0]?.url).toBe('/api/tasks/5');
     expect(calls[0]?.init.method).toBe('DELETE');
     expect(calls[0]?.init.body).toBeUndefined();
@@ -93,8 +93,8 @@ describe('createApiClient', () => {
 
   it('moveTask faz PUT em /position com { to } e devolve a lista', async () => {
     const { calls, fetch } = recorder(() => json({ tasks: [task] }));
-    const tasks = await createApiClient({ fetch }).moveTask(5, { kind: 'cell', day: 1, slot: 2 });
-    expect(tasks).toEqual([task]);
+    const moved = await createApiClient({ fetch }).moveTask(5, { kind: 'cell', day: 1, slot: 2 });
+    expect(moved).toEqual({ tasks: [task], version: null });
     expect(calls[0]?.url).toBe('/api/tasks/5/position');
     expect(calls[0]?.init.method).toBe('PUT');
     expect(calls[0]?.init.body).toBe(JSON.stringify({ to: { kind: 'cell', day: 1, slot: 2 } }));
@@ -102,10 +102,38 @@ describe('createApiClient', () => {
 
   it('resetBoard faz POST no quadro, sem corpo nem Content-Type', async () => {
     const { calls, fetch } = recorder(() => json({ tasks: [], moved: 0 }));
-    await expect(createApiClient({ fetch }).resetBoard(3)).resolves.toEqual({ tasks: [], moved: 0 });
+    await expect(createApiClient({ fetch }).resetBoard(3)).resolves.toEqual({ tasks: [], moved: 0, version: null });
     expect(calls[0]?.url).toBe('/api/boards/3/reset');
     expect(calls[0]?.init.body).toBeUndefined();
     expect(headersOf(calls[0])).toEqual({ Accept: 'application/json', 'X-Quadro-Client': '1' });
+  });
+
+  it('lê a versão do quadro do header X-Quadro-Board-Version, inclusive no 204', async () => {
+    const versioned = (body: unknown, version: string, status = 200) =>
+      new Response(body === null ? null : JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json', 'X-Quadro-Board-Version': version },
+      });
+    const api = (respond: () => Response) => createApiClient({ fetch: recorder(respond).fetch });
+    await expect(api(() => versioned({ tasks: [task] }, '7')).listTasks(1)).resolves.toEqual({ tasks: [task], version: 7 });
+    await expect(api(() => versioned(task, '0', 201)).createTask(1, { title: 'x' })).resolves.toEqual({ data: task, version: 0 });
+    await expect(api(() => versioned(task, '12')).updateTask(5, { title: 'x' })).resolves.toEqual({ data: task, version: 12 });
+    await expect(api(() => versioned(null, '9', 204)).deleteTask(5)).resolves.toEqual({ version: 9 });
+    await expect(api(() => versioned({ tasks: [] }, '3')).moveTask(5, { kind: 'deck' })).resolves.toEqual({ tasks: [], version: 3 });
+    await expect(api(() => versioned({ tasks: [], moved: 0 }, '4')).resetBoard(1)).resolves.toEqual({
+      tasks: [],
+      moved: 0,
+      version: 4,
+    });
+  });
+
+  it('versão inválida no header vira null (o cache refaz o GET no próximo evento)', async () => {
+    for (const raw of ['', '-1', '1.5', '01', 'abc', '1e3', '9999999999999999']) {
+      const { fetch } = recorder(
+        () => new Response(JSON.stringify({ tasks: [] }), { headers: { 'X-Quadro-Board-Version': raw } }),
+      );
+      await expect(createApiClient({ fetch }).listTasks(1), raw).resolves.toEqual({ tasks: [], version: null });
+    }
   });
 
   it('listCalendarEvents faz GET com X-Quadro-Client e a semana na query', async () => {

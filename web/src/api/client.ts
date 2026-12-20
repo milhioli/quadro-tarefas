@@ -1,7 +1,9 @@
 import {
+  BOARD_VERSION_HEADER,
   CLIENT_HEADER,
   CLIENT_HEADER_VALUE,
   isMondayIsoDate,
+  parseBoardVersion,
   type AdminUser,
   type AdminUserListResponse,
   type ApiErrorBody,
@@ -51,15 +53,34 @@ export interface ProfileInput {
   displayName: string;
 }
 
+/**
+ * Versão do quadro depois da resposta, lida do header `X-Quadro-Board-Version`
+ * (Fase 3a). null se o header faltar ou vier inválido.
+ */
+export interface BoardVersion {
+  version: number | null;
+}
+
+/** Tarefas do quadro e a versão delas: o que fica no cache. */
+export interface BoardSnapshot extends BoardVersion {
+  tasks: Task[];
+}
+
+/** Resposta de uma mutação de tarefa, com a versão do quadro depois dela. */
+export interface Versioned<T> extends BoardVersion {
+  data: T;
+}
+
 export interface ApiClient {
   // Tarefas: a lista, a criação e o reset são do quadro; o resto vai pelo id da tarefa
   // (o servidor acha o quadro pela própria linha e confere se a pessoa é membro).
-  listTasks(boardId: number): Promise<Task[]>;
-  createTask(boardId: number, input: CreateTaskInput): Promise<Task>;
-  updateTask(id: number, patch: UpdateTaskInput): Promise<Task>;
-  deleteTask(id: number): Promise<void>;
-  moveTask(id: number, to: MoveTarget): Promise<Task[]>;
-  resetBoard(boardId: number): Promise<ResetResponse>;
+  // Todas levam a versão do quadro (o cache do tempo real compara com os eventos).
+  listTasks(boardId: number): Promise<BoardSnapshot>;
+  createTask(boardId: number, input: CreateTaskInput): Promise<Versioned<Task>>;
+  updateTask(id: number, patch: UpdateTaskInput): Promise<Versioned<Task>>;
+  deleteTask(id: number): Promise<BoardVersion>;
+  moveTask(id: number, to: MoveTarget): Promise<BoardSnapshot>;
+  resetBoard(boardId: number): Promise<ResetResponse & BoardVersion>;
   /** Eventos da agenda da Apple na semana que começa em `mondayIso` (AAAA-MM-DD). */
   listCalendarEvents(mondayIso: string): Promise<CalendarWeekResponse>;
 
@@ -150,7 +171,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const baseUrl = options.baseUrl ?? '';
   const doFetch: FetchLike = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
-  async function request<T>(method: string, path: string, body?: unknown, clientHeader = false): Promise<T> {
+  /** A resposta e a versão do quadro do header (só as rotas de tarefa mandam). */
+  async function call<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    clientHeader = false,
+  ): Promise<{ body: T; version: number | null }> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Toda mutação leva o header do cliente (o guard da API exige); a agenda também, mesmo sendo GET.
     if (clientHeader || (method !== 'GET' && method !== 'HEAD')) headers[CLIENT_HEADER] = CLIENT_HEADER_VALUE;
@@ -168,7 +195,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw new ApiError(0, 'NETWORK', NETWORK_MESSAGE);
     }
 
-    if (response.status === 204) return undefined as T;
+    const version = parseBoardVersion(response.headers.get(BOARD_VERSION_HEADER));
+    if (response.status === 204) return { body: undefined as T, version };
 
     let payload: unknown = null;
     try {
@@ -192,27 +220,37 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       throw new ApiError(response.status, 'UNKNOWN', UNKNOWN_MESSAGE);
     }
     if (payload === null) throw new ApiError(response.status, 'UNKNOWN', 'Resposta inválida do servidor');
-    return payload as T;
+    return { body: payload as T, version };
+  }
+
+  async function request<T>(method: string, path: string, body?: unknown, clientHeader = false): Promise<T> {
+    return (await call<T>(method, path, body, clientHeader)).body;
   }
 
   return {
     async listTasks(boardId) {
-      return (await request<TaskListResponse>('GET', boardPath(boardId, '/tasks'))).tasks;
+      const { body, version } = await call<TaskListResponse>('GET', boardPath(boardId, '/tasks'));
+      return { tasks: body.tasks, version };
     },
     async createTask(boardId, input) {
-      return request<Task>('POST', boardPath(boardId, '/tasks'), input);
+      const { body, version } = await call<Task>('POST', boardPath(boardId, '/tasks'), input);
+      return { data: body, version };
     },
     async updateTask(id, patch) {
-      return request<Task>('PATCH', taskPath(id), patch);
+      const { body, version } = await call<Task>('PATCH', taskPath(id), patch);
+      return { data: body, version };
     },
     async deleteTask(id) {
-      await request<void>('DELETE', taskPath(id));
+      const { version } = await call<void>('DELETE', taskPath(id));
+      return { version };
     },
     async moveTask(id, to) {
-      return (await request<TaskListResponse>('PUT', taskPath(id, '/position'), { to })).tasks;
+      const { body, version } = await call<TaskListResponse>('PUT', taskPath(id, '/position'), { to });
+      return { tasks: body.tasks, version };
     },
     async resetBoard(boardId) {
-      return request<ResetResponse>('POST', boardPath(boardId, '/reset'));
+      const { body, version } = await call<ResetResponse>('POST', boardPath(boardId, '/reset'));
+      return { tasks: body.tasks, moved: body.moved, version };
     },
     async listCalendarEvents(mondayIso) {
       if (!isMondayIsoDate(mondayIso)) throw new ApiError(0, 'VALIDATION', 'Semana inválida');

@@ -45,10 +45,49 @@ describe('boardRepository', () => {
 
     const before = version(group.id);
     expect(boards.accept(group.id, bia)).toBe(true);
-    expect(version(group.id)).toBe(before + 1);
+    // O `version` conta só as tarefas: mudar membros não o toca.
+    expect(version(group.id)).toBe(before);
     expect(boards.accept(group.id, bia)).toBe(false);
     expect(boards.listForUser(bia).map((b) => b.id)).toContain(group.id);
-    expect(boards.decline(group.id, bia)).toBe(false);
+    expect(boards.decline(group.id, bia)).toBeNull();
+  });
+
+  it('recusar devolve os quadros cuja lista de membros mudou: o do convite e os dos outros convites de quem convidou', () => {
+    const ana = person('ana');
+    const bia = person('bia');
+    const cris = person('cris');
+    const first = boards.createGroup(ana, 'Um');
+    const second = boards.createGroup(ana, 'Dois');
+    const others = boards.createGroup(cris, 'Da Cris');
+    expect(boards.invite(first.id, ana, bia)).toBe('created');
+    expect(boards.invite(others.id, cris, bia)).toBe('created');
+    // Um segundo convite pendente do mesmo par: o app não cria, mas um dado antigo pode ter.
+    temp.db
+      .prepare("INSERT INTO board_members (board_id, user_id, role, status, invited_by, created_at) VALUES (?, ?, 'editor', 'invited', ?, ?)")
+      .run(second.id, bia, ana, '2026-11-18T12:00:00.000Z');
+
+    expect(boards.decline(second.id, bia)).toEqual([first.id, second.id]);
+    // O convite de outra pessoa continua de pé.
+    expect(boards.invitesFor(bia).map((invite) => invite.boardId)).toEqual([others.id]);
+    expect(boards.decline(first.id, bia)).toBeNull();
+    expect(boards.decline(others.id, bia)).toEqual([others.id]);
+  });
+
+  it('renomear, sair e remover membro não mexem no version do quadro (que conta só as tarefas)', () => {
+    const ana = person('ana');
+    const bia = person('bia');
+    const cris = person('cris');
+    const group = boards.createGroup(ana, 'Equipe');
+    boards.invite(group.id, ana, bia);
+    boards.accept(group.id, bia);
+    boards.invite(group.id, ana, cris);
+    boards.accept(group.id, cris);
+    const before = version(group.id);
+    boards.rename(group.id, 'Equipe nova');
+    expect(boards.get(group.id)?.name).toBe('Equipe nova');
+    expect(boards.leave(group.id, bia)).toBe(true);
+    expect(boards.removeMember(group.id, cris)).toBe(true);
+    expect(version(group.id)).toBe(before);
   });
 
   it('taskBoardForMember: só membro ativo acha o quadro da tarefa', () => {

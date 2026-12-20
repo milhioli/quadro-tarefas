@@ -25,10 +25,24 @@ export class WebDistError extends Error {
   }
 }
 
-/** CSP do HTML: nada inline, nada de fora. `wss:` entra só na Fase 3. */
-export const HTML_SECURITY_POLICY =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
-  "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/** Esquema do WebSocket para cada esquema do APP_ORIGIN. */
+const WS_SCHEMES: Readonly<Record<string, string>> = Object.freeze({ 'https:': 'wss:', 'http:': 'ws:' });
+
+/**
+ * CSP do HTML: nada inline, nada de fora. O `connect-src` leva, além de
+ * `'self'`, só o WebSocket do próprio app (`wss://` com https, `ws://` com
+ * http), montado do APP_ORIGIN e nunca do header Host. Explícito porque um
+ * navegador que não trata `'self'` como no CSP3 recusaria o `/ws`.
+ */
+export function htmlSecurityPolicy(appOrigin: URL): string {
+  const scheme = WS_SCHEMES[appOrigin.protocol];
+  if (scheme === undefined) throw new WebDistError('O APP_ORIGIN precisa ser http ou https');
+  return (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+    `connect-src 'self' ${scheme}//${appOrigin.host}; ` +
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+  );
+}
 
 export const HTML_PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=()';
 
@@ -68,11 +82,12 @@ export function loadWebDist(dir: string): WebDist {
 }
 
 /** `/`, `/privacidade` e `/assets/:file`, todas públicas (a página de login precisa abrir sem sessão). */
-export function registerWebRoutes(app: FastifyInstance, dist: WebDist): void {
+export function registerWebRoutes(app: FastifyInstance, dist: WebDist, appOrigin: URL): void {
+  const policy = htmlSecurityPolicy(appOrigin);
   for (const path of ['/', PRIVACY_PATH]) {
     app.get(path, { config: { public: true } }, async (_request, reply) => {
       reply
-        .header('Content-Security-Policy', HTML_SECURITY_POLICY)
+        .header('Content-Security-Policy', policy)
         .header('Permissions-Policy', HTML_PERMISSIONS_POLICY)
         .type('text/html; charset=utf-8');
       return dist.index;

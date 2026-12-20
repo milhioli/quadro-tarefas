@@ -204,7 +204,7 @@
 >   - **Próximo passo:** a Fase 3 (tempo real e presença), na ordem do roteiro, começando pelo plano próprio dela. A publicação em VPS (2b) espera haver servidor e domínio, com as pendências da 2b listadas acima.
 >   - **Fase 3 dividida (19/12/2026), por decisão do usuário:**
 >     - **3a, sincronização:** o que uma pessoa faz aparece para a outra sem recarregar, com WebSocket, eventos com `version`, reconexão com GET, revogação na hora (B4) e a animação FLIP no celular.
->     - **3b, presença:** o cursor do outro, o fantasma do arraste e quem está online (R7).
+>     - **3b, presença:** o cursor do outro, o fantasma do arraste e quem está online (R7). **Ampliada em 20/12/2026:** também a grade de horários por quadro e replicar a tarefa na semana (ver o item "Fase 3b ampliada", mais abaixo).
 >     - Cada parte tem plano, E2E e teste humano próprios. A ordem é 3a e depois 3b.
 >   - **Agentes recriados (19/12):** a pedido do usuário, o `test-runner`, o `e2e-validator` e o `cybersecurity-reviewer` foram escritos de novo em `~/.claude/agents` neste Mac, a partir do CLAUDE.md. As checagens estáticas do `test-runner` foram ensaiadas no código atual sem falso positivo. Os hooks ainda faltam.
 >   - **Próximo passo (Fase 3):** o usuário revisa os agentes, e então vem o plano da 3a, com a revisão do `cybersecurity-reviewer`, guardado em `docs/fase-3a.md`.
@@ -259,6 +259,218 @@
 >   - **Próximo passo:**
 >     - **o usuário faz o backup antes do reinício**, porque a migração 5 roda na subida e reconstrói a tabela `tasks`. Depois, o reinício e o teste visual pela URL da tailnet: sábado e domingo no quadro e o "Repetir também em";
 >     - a sessão da Fase 3a integra este commit antes de continuar.
+> - **Fase 3a, sincronização em tempo real: plano aprovado (19/12/2026).** O plano está em `docs/fase-3a.md`.
+>   - **Revisão de segurança do rascunho:** um agente geral fez o papel do `cybersecurity-reviewer`, seguindo o `~/.claude/agents/cybersecurity-reviewer.md`, porque os agentes recriados só carregam numa sessão nova. Veredito: **aprovado com ressalvas**.
+>     - **B1:** os tetos e a revogação só viam sockets que já tinham assinado um quadro. Agora há um registro de conexões preenchido no upgrade.
+>     - **B2:** o envio dos eventos não tinha controle de fila. Agora o evento vira um Buffer único, e o socket com mais de 1 MiB parado na fila é cortado.
+>     - Vieram também 9 recomendados, 6 opcionais e 8 contradições com o roteiro e o CLAUDE.md. Todos foram incorporados, salvo o O5 (usar o `app.routing` do Fastify), que foi descartado.
+>   - **Decisões novas:**
+>     - `ws` puro no lugar do `@fastify/websocket` (a tabela de dependências já foi atualizada);
+>     - versão do `ws`: a mais nova com pelo menos 14 dias (hoje a 8.23.1), salvo correção de segurança numa mais nova;
+>     - o `version` do quadro passa a contar só mudanças nas tarefas, e vai no header `X-Quadro-Board-Version`;
+>     - o limite de upgrades por IP vale só atrás do proxy, e há outro por sessão. No 127.0.0.1, todo mundo tem o mesmo IP, e o E2E quebraria;
+>     - o B4 foi reescrito: desativar chama `evictUser`, e a sessão vencida cai na revalidação periódica, em até cerca de 60 s.
+>   - **Pré-requisito conferido:** a leva do menu lateral está validada e commitada.
+>   - **Passos** (cada um validado pelo `test-runner` antes do seguinte; até a sessão nova, um agente geral segue o `~/.claude/agents/test-runner.md`):
+>     - **1. Protocolo (19/12): APROVADO.** `shared/src/events.ts` traz o caminho `/ws`, o header, os códigos de fechamento, os schemas da mensagem do cliente, dos eventos e da tarefa, e as funções de leitura. Typecheck ok e 1336 testes, 0 falhas.
+>     - **2. Versão e publicação no servidor (19/12): APROVADO.** 1347 testes, 0 falhas.
+>       - O `version` conta só as tarefas: saíram os incrementos do renomear, aceitar, sair, remover membro e apagar conta.
+>       - O repositório de tarefas publica um evento por mutação, depois do commit, com a versão nova (`RETURNING version`). O que não muda nada não publica.
+>       - As rotas da lista e das 5 mutações de tarefa mandam o `X-Quadro-Board-Version`, só no sucesso.
+>     - **3. Registro de conexões e `BoardHub` (19/12): APROVADO.** 1371 testes, 0 falhas. `server/src/realtime/connections.ts` reserva a vaga no upgrade e faz os tetos (B1), e o `boardHub.ts` manda o mesmo Buffer a todos e derruba quem passa de 1 MiB na fila (B2).
+>     - **4. Servidor do WebSocket (19/12): APROVADO.** Typecheck ok e 1418 testes em 116 arquivos, 0 falhas. Os 27 testes do `wsServer.test.ts` passaram também numa rodada separada. O `npm audit` não acusou nada, as assinaturas de 238 pacotes foram conferidas e o lockfile só ganhou o `ws` e o `@types/ws`.
+>       - **Dependência:**
+>         - **`ws` 8.23.4:** pela regra dos 14 dias seria a 8.23.1, de 27/11. Mas as notas da 8.23.2 (09/12) e da 8.23.4 (18/12) trazem correções de DoS com GHSA: memória sem limite, exceção sem tratamento, descompressão que não parava no limite e processamento quadrático de pedaços pequenos. Por isso valeu a exceção.
+>         - **Diff:** o agente leu por inteiro o diff do pacote publicado contra a 8.23.1 (476 linhas). Mexe no `receiver`, no `permessage-deflate`, no handshake do cliente e nos headers do 405 e do 426, e não tem `require` novo, arquivo novo nem script de instalação.
+>         - **`@types/ws` 8.18.2:** é de 29/09.
+>         - **Checagens:** o `npm audit` não acusou nada, as assinaturas de 238 pacotes foram conferidas e o lockfile saiu sem `bufferutil` e sem `utf-8-validate`. O `npm audit` da 8.22.2, feito para comparar, mostra o GHSA-37g9-w4hg-h9qr, corrigido na 8.23.0.
+>       - **Código:**
+>         - `resolveSessionUser` serve ao hook HTTP e ao upgrade;
+>         - `sessions.isValid` e `isSessionStillValid` só leem;
+>         - `clientIp` tem teste de paridade com o `request.ip` do Fastify;
+>         - `server/src/realtime/wsServer.ts` faz o upgrade na ordem do plano, os limites `wsUpgradeIp` (só atrás do proxy) e `wsUpgradeSession`, as mensagens, a varredura de ping e revalidação e o fechamento no `preClose`.
+>     - **5. Revogação e `members.changed` (19/12): APROVADO.** Typecheck ok e 1437 testes em 117 arquivos, 0 falhas. Os arquivos do passo passaram também numa rodada separada (68 de 68).
+>       - `server/src/realtime/notifier.ts` é o único ponto que as rotas e a retenção chamam, sempre depois do commit. Cada ação roda isolada: uma falha não muda a resposta HTTP e vai para o log só como `{ws: 'notify', kind}`.
+>       - **Revogação:**
+>         - remover ou sair do grupo → 4003 nas conexões da pessoa naquele quadro;
+>         - apagar o quadro → 4004;
+>         - logout e login por cima da sessão anterior → 4001 nas conexões da sessão, inclusive as que não assinaram nada;
+>         - o admin desativar → 4001 em todas as conexões da pessoa;
+>         - apagar a conta (`DELETE /api/me`, admin e retenção) → 4001, mais 4004 nos grupos apagados.
+>       - **`members.changed`:** convidar, aceitar, recusar, sair, remover e renomear. Também os grupos que continuam depois de apagar uma conta e os convites vencidos que a retenção apaga.
+>       - O `DeletedAccount` ganhou `membersChanged`: os grupos que passaram para outra pessoa, aqueles em que ela era editora ou convidada e os que tinham convite pendente dela, sem os apagados.
+>       - O `decline` devolve os quadros cuja lista mudou (o do convite e os dos outros convites apagados de quem convidou), e o `onAccountDeleted` da retenção recebe o resultado.
+>     - **6. CSP, proxy do Vite e Caddy (19/12): APROVADO** pelo `test-runner`. Typecheck ok e 1441 testes em 117 arquivos, 0 falhas. O teste do Vite passou 3 vezes seguidas. O `caddy validate`, com a imagem fixada no compose e variáveis fictícias, deu `Valid configuration`.
+>       - A CSP do HTML é montada pelo `htmlSecurityPolicy(appOrigin)` (`server/src/http/webDist.ts`): `connect-src 'self' wss://<host>` com https e `ws://<host>` com http, sempre do `APP_ORIGIN` e nunca do Host. O `e2e/producao.spec.ts` espera `ws://127.0.0.1:3201`.
+>       - **Decisão:** o proxy do Vite usa a chave `'^/ws$'` (só o caminho exato, como no servidor), e não o prefixo `'/ws'` do plano, com `ws: true` e `changeOrigin: false`. Um teste faz o upgrade pelo Vite até uma API falsa e confere o Host e a Origin.
+>       - O Caddyfile passou a ter `@estaticos not path /api/* /ws`.
+>   - **Agentes:** a partir do passo 6, o `test-runner`, o `e2e-validator` e o `cybersecurity-reviewer` recriados já carregam nesta sessão e fazem a validação no lugar do agente geral.
+>     - **7. Cache com versão no web (19/12): APROVADO** na 2ª validação do `test-runner`. Typecheck ok e 1459 testes em 118 arquivos, 0 falhas. O teste corrigido passou nas 5 rodadas.
+>       - O cliente da API lê o `X-Quadro-Board-Version` (`parseBoardVersion`; ausente ou inválido vira `null`), e as rotas de tarefa devolvem a versão junto.
+>       - O cache das tarefas virou a foto `{tasks, version}`. O `useTasks` continua entregando `Task[]` aos componentes, por `select`.
+>       - As regras puras ficam em `web/src/realtime/boardSync.ts`: `applyBoardEvent`, `applyServerSnapshot` e `applyMutationResult`.
+>       - **Decisão:** o `ready` com a mesma versão do cache dispensa o GET ao reconectar; versão mais nova refaz o GET; versão mais velha (banco restaurado de backup) descarta a foto e refaz o GET.
+>       - O GET lê o cache só depois da resposta, para não desfazer um evento que chegou no meio.
+>       - A API falsa dos testes conta a versão por quadro, como o servidor (`versionOf`).
+>       - **1ª validação (19/12): REPROVADO**, com 1 falha determinística em 1459 testes, em "um GET que volta depois de um evento mais novo não apaga o evento". O cache estava certo, mas o hook não tinha redesenhado. O motivo é que o React Query só avisa o componente das propriedades que ele leu, e o teste só tinha lido `isSuccess`. O teste passou a ler `data` desde o início (como o App) e a esperar a atualização com `waitFor`. Essa armadilha vai para o CLAUDE.md no passo 12.
+>     - **8. Conexão no navegador (19 e 20/12): APROVADO** na 2ª validação do `test-runner` (20/12). Typecheck ok e 1491 testes em 121 arquivos, 0 falhas. Os 4 arquivos do tempo real no web passaram em 4 rodadas seguidas (72 de 72).
+>       - **Correção no servidor, achada ao escrever o cliente:** o `ws` manda um Buffer como frame binário, e no navegador ele chegaria como `Blob`, não como texto. O hub passa a mandar frame de texto (`binary: false`), e o cliente de teste do servidor passa a recusar frame binário.
+>       - `web/src/realtime/boardSocket.ts` (sem React) abre `ws(s)://<origem>/ws`, assina o quadro ao abrir e descarta o que não passa no schema ou é de outro quadro.
+>         - **Reconexão:** espera de 1 s a 30 s, dobrando a cada tentativa, com até +50% aleatório. Volta ao começo quando abre.
+>         - **Por código:** 4003 e 4004 param de vez; 4001 pergunta o `/api/me` (a mesma pessoa reconecta na hora; senão, volta para o login); os outros reconectam.
+>         - Sem rede, nem tenta, e espera o evento `online`. A aba voltar a ficar visível também reconecta.
+>       - O transporte é injetado pelo `SocketProvider`: o WebSocket do navegador no `main.tsx`, o falso (`web/src/test/fakeSocket.ts`) nos testes, pela opção `connect` do `renderWithProviders`. Sem provider, o tempo real fica desligado.
+>       - O `useBoardSocket` fica no topo do `App` e aplica os eventos no cache. No 4003 e no 4004, o quadro sai da lista e do cache, e o `Shell` esquece o quadro lembrado que sumiu da lista e abre o "Meu quadro".
+>       - O aviso "Reconectando…" aparece no cabeçalho depois de 3 s sem conexão, num `<span aria-live="polite">` sem `role="status"`. Uma queda curta não pisca.
+>       - **1ª validação (19/12): REPROVADO.** Typecheck ok; 1489 de 1490 testes em 121 arquivos; testes irmãos, termos proibidos, `new Date()` e `npm audit` ok.
+>         - **A falha:** o teste do `Shell` com o 4003 falhou nas 7 rodadas. A pessoa voltava ao "Meu quadro", mas as tarefas do grupo voltavam ao cache.
+>         - **Causa:** o `stop()` redesenhava o `App` do grupo antes de o `Shell` trocar de quadro, e o `useTasks` recriava a consulta que tinha acabado de ser apagada. No servidor real, isso seria um GET com 404, e o E2E reprovaria pelo erro no console.
+>         - **Correção:** no 4003 e no 4004, o quadro sai da lista na hora, e as tarefas dele só saem do cache quando o `App` daquele quadro desmonta. O `forgetBoard` voltou a ser interno de `account.ts`. Os testes passaram a conferir que nenhum GET do quadro perdido é feito.
+>       - Os testes de `boardSocket`, `useBoardSocket` e `App` passaram nas 3 rodadas repetidas, sem instabilidade com os timers falsos.
+>     - **9. Animação no celular (20/12): APROVADO** pelo `test-runner`. Typecheck ok e 1504 testes em 122 arquivos, 0 falhas. Os 4 arquivos que mexem no protótipo do `Element` passaram 3 vezes seguidas, e mais uma vez num worker só, sem isolamento, sem vazar entre arquivos.
+>       - O `useFlip` (`web/src/lib/useFlip.ts`) fica no `MobileAgenda`. A cada mudança das tarefas, o cartão que mudou de lugar desliza da posição antiga (250 ms), e o que não existia entra com fade (200 ms). O `AgendaTaskButton` ganhou o `data-task-id`.
+>       - As posições são medidas em relação ao container, então rolar a página não conta como movimento.
+>       - Trocar de visualização ou de dia não anima, porque as tarefas não mudaram: só atualiza as posições guardadas. Uma mudança no meio de uma animação cancela a anterior antes de medir.
+>       - Usa `element.animate`, que a CSP estrita permite. Não anima com `prefers-reduced-motion` nem onde não há `Element.animate` (jsdom).
+>     - **10. E2E do tempo real (20/12): APROVADO** na 3ª validação do `e2e-validator`. Rodada única com 38 de 38; com `--repeat-each=2`, 76 de 76, sem instáveis, no `desktop`, no `mobile` e no `producao`. As jornadas de "Sair" e "apagar a conta" e todos os testes do tempo real passaram em todas as rodadas.
+>       - `e2e/tempo-real.spec.ts`, com a Bia noutro navegador e a outra pessoa mexendo pela API pública:
+>         - criar, editar, mover, resetar e apagar aparecem para a Bia sem recarregar, sempre pela mesma assinatura. Esta jornada também roda no `producao`, sob a CSP estrita;
+>         - removida do grupo, a Bia volta ao "Meu quadro" na hora, sem o título da tarefa na tela e sem 404 no console;
+>         - sem rede, a conexão cai e aparece "Reconectando…". A mudança feita nesse tempo chega quando a rede volta, e a seguinte chega pela conexão nova. A queda é forçada pelo `routeWebSocket` do Playwright, que abre a conexão real de dentro da página (com o mesmo `Origin` e cookie). Só o `net::ERR_INTERNET_DISCONNECTED` é aceito no console.
+>       - `mobile.spec.ts`: no Pixel 7, a tarefa com horário e a sem horário que a dona do grupo cria aparecem na agenda sem recarregar.
+>       - Helpers novos em `e2e/fixtures.ts`: `createSharedGroup`, `parseRealtimeFrame` e `watchRealtime` (conta os `ready` por quadro).
+>       - **1ª validação do `e2e-validator` (20/12): REPROVADO.** Typecheck ok.
+>         - Os 4 testes novos passaram em todas as rodadas, inclusive no `producao`, sob a CSP estrita. Na execução única foram 36 de 38; com `--repeat-each=2`, 72 de 76.
+>         - Duas jornadas antigas do `contas.spec.ts` ("Sair volta para o login" e "apagar a conta") falharam sempre: a tela de entrada ficava presa em "Carregando…", e o "Sair" ainda deixava dois 401 no console.
+>         - **Causa:** no logout e ao apagar a conta, o servidor fecha o socket com 4001 antes de responder. O hook perguntava o `/api/me` e zerava o cache com o `App` ainda montado. O `App` redesenhava, recriava as consultas e buscava de novo (os 401). Em seguida, um segundo `resetSession` apagava a busca de `/api/auth/methods` que a tela de entrada tinha começado, e essa consulta ficava pendente para sempre.
+>         - **Correção:**
+>           - o `resetSession` passa a manter as consultas públicas (`me`, métodos de login e `info`), iguais com ou sem sessão. Um reset repetido não prende mais a tela de entrada;
+>           - no 4001 sem sessão, o hook só troca o `me` (o `Shell` mostra a entrada), e o cache da conta é zerado quando o `App` desmonta;
+>           - a resposta que chega depois de o `App` sair é ignorada;
+>           - com outra conta logada (caso raro), o reset continua imediato.
+>         - Testes novos: o `resetSession` mantém o público; um reset repetido não prende a busca em andamento; os três casos do 4001 no hook; e, no `Shell`, o 4001 chegando antes da resposta do logout, sem "Carregando…" preso e sem GET do quadro depois de a sessão acabar.
+>         - A correção foi **APROVADA** pelo `test-runner` (20/12): typecheck ok, inclusive o dos E2E novos, e 1509 testes em 122 arquivos, 0 falhas. Os 5 arquivos da sessão e do tempo real passaram 3 vezes seguidas.
+>       - **2ª validação do `e2e-validator` (20/12): REPROVADO.** Execução única com 37 de 38 testes; com `--repeat-each=2`, 74 de 76.
+>         - O "Carregando…" preso acabou, e "apagar a conta" e todos os testes do tempo real passaram em todas as rodadas.
+>         - Sobrou uma falha só, sempre a mesma: no "Sair", dois 401 no console (tarefas e agenda), buscados de novo logo depois do logout.
+>         - **Causa:** o `onSuccess` do logout zera o cache com o `App` ainda montado, como já fazia antes da 3a. Antes, nada redesenhava o `App` nesse intervalo; agora, o 4001 mudava o status do socket (estado do `App`), e o `App` redesenhado recriava as consultas e as buscava.
+>         - **Correção:** o status da conexão saiu do estado do React para um store externo (`createSocketStatusStore`). O `useBoardSocket` devolve o store, e só o `ConnectionNotice` (o aviso "Reconectando…", agora um componente próprio) o lê com `useReconnecting`. Mudar de status redesenha só o aviso, nunca o quadro, o que também evita redesenhar o quadro inteiro a cada reconexão.
+>         - Testes novos:
+>           - o status não redesenha quem chama o hook;
+>           - o store só avisa quando o status muda;
+>           - o `ConnectionNotice`;
+>           - no `App`, com o cache zerado, a queda e o 4001 não fazem nenhuma busca nova.
+>         - **Aviso que não reprova:** no dev, o StrictMode monta o efeito duas vezes, e o Chromium avisa "WebSocket is closed before the connection is established". Vai para as armadilhas do CLAUDE.md no passo 12.
+>         - A correção foi **APROVADA** pelo `test-runner` (20/12): typecheck ok e 1514 testes em 123 arquivos, 0 falhas. Os 5 arquivos da sessão e do tempo real passaram 3 vezes seguidas.
+>       - Avisos (não erros) no console: 40 "WebSocket is closed before the connection is established", todos no dev (porta 5273), nenhum no `producao`. Vêm do StrictMode, que monta o efeito duas vezes.
+>     - **11. Revisão de segurança do código pronto (20/12):** o `cybersecurity-reviewer` **aprovou com ressalvas**.
+>       - **O que ele confirmou:** a ordem do upgrade, os itens R1 a R4 e R9 do plano, a serialização única do B2, os logs, todos os caminhos de revogação e a minimização dos eventos. O `ws` 8.23.4 se justifica pelos avisos GHSA; `npm audit --omit=dev` deu 0, e `npm audit signatures`, 238 assinaturas válidas.
+>       - **Bloqueante B1 (conexão zumbi), corrigido:** um `sub` processado depois de o servidor fechar o socket (4400, 4004, 4008) ainda entrava no `BoardHub` e ocupava vaga no teto do quadro.
+>         - O registro ganhou `has()`; o `subscribe` do hub recusa quem já saiu do registro; o `message` confere o registro antes de tudo; o evento `close` sempre tira a conexão do hub.
+>         - Invariante: **só entra no hub quem está no registro**, e sair do registro é o primeiro passo de qualquer fechamento.
+>         - Testes: `sub` depois de 4400 e de 4004 não fica no hub; 3 zumbis com teto de 2 por quadro não bloqueiam um `sub` legítimo; o hub recusa conexão já removida.
+>       - **Recomendado R1, corrigido:** a varredura reconfere o vínculo com o quadro (com cache por quadro e pessoa) e fecha com 4004 quem deixou de ser membro ativo por um caminho que não chamou o `evict`. Teste: linha de `board_members` apagada direto no banco, a varredura fecha com 4004 e nenhum evento chega depois.
+>       - **Recomendado R2, feito:** o teste do B2 com socket real pausado (fila de 64 KiB): o lento cai com 1006 e o outro recebe todas as versões, em ordem. O teste de carga (200 sockets e 50 mutações, latência e memória) é um script descartável no scratchpad, rodado pelo `test-runner`.
+>       - **Opcionais aplicados:**
+>         - O1: o cliente só zera a espera do backoff ao receber o `ready`, e não ao abrir. Um servidor que aceita e fecha logo (4008, 4400) não vira laço de reconexão;
+>         - O2: o `members.changed` invalida com `cancelRefetch: false`, para uma rajada não cancelar a busca em andamento;
+>         - O3: o cliente descarta evento cuja tarefa é de outro quadro;
+>         - O4: `autoPong: false` (o servidor não responde ping de cliente) e `closeTimeout` de 5 s no `ws`.
+>       - **Opcional O5, não feito:** tentar o `/api/me` de novo depois de um upgrade recusado. O 401 do upgrade não chega ao JavaScript, e a revalidação já acontece no 4001.
+>       - **Contradições, resolvidas no passo 12:**
+>         - o 4008 também é "quadro cheio" (comentário em `WS_CLOSE` já atualizado);
+>         - o cliente apaga o cache do quadro também no 4004, e não só no 4003 (plano, roteiro e CLAUDE.md);
+>         - a invariante do B1 e as regras de log vão para a seção "Tempo real" do CLAUDE.md.
+>       - **1ª validação das correções pelo `test-runner` (20/12): REPROVADO** só pelo typecheck.
+>         - Os 1522 testes em 123 arquivos passaram, com 0 falhas. As checagens estáticas também passaram. Os 5 arquivos do tempo real passaram 3 vezes seguidas, e o teste do R2 levou cerca de 40 ms.
+>         - **Causa:** o `@types/ws` 8.18.2 não declara o `closeTimeout`, que o `ws` 8.23.4 aceita e repassa a cada socket.
+>         - **Correção:** um tipo local estende o `ServerOptions` só com essa opção. Como os tipos não a conferem, um teste novo lê os campos internos do socket do servidor (`_closeTimeout` igual a 5000, `_autoPong` desligado). Se uma versão nova do `ws` deixar de repassar a opção, esse teste percebe.
+>         - A carga não rodou: o script do scratchpad era tratado como CJS e não aceitava o `await` no topo. Ele passou a ser `.mts`.
+>       - **2ª validação pelo `test-runner` (20/12): APROVADO.** Typecheck ok e 1523 testes em 123 arquivos, 0 falhas. O `wsServer.test.ts` passou 3 vezes seguidas.
+>       - **Carga (script descartável, 200 sockets num grupo de 10 pessoas, no mesmo processo que o servidor): sem nenhum evento faltando ou fora de ordem.**
+>
+>         | Medida | Resultado |
+>         |---|---|
+>         | abrir e assinar os 200 sockets | 69 ms |
+>         | memória por socket (cliente e servidor juntos) | cerca de 12,5 KiB |
+>         | 50 mutações em sequência, resposta HTTP | média de 1,5 ms; p95 de 2,3 ms |
+>         | 50 mutações em sequência, até o último dos 200 receber | média de 4,0 ms; p95 de 5,1 ms; máximo de 9,6 ms |
+>         | rajada de 50 mutações, até os 200 receberem tudo | 187 ms |
+>         | `app.close()` com os 200 abertos | 18 ms |
+>
+>     - **12. Documentação (20/12):** escrita.
+>       - CLAUDE.md: a seção "Tempo real" (borda fechada, protocolo, códigos, publicação, invariante do registro, notifier, log, cliente, CSP e testes) e as armadilhas de teste do tempo real.
+>       - README: o recurso, a pasta `server/src/realtime/` e a segurança do `/ws`.
+>       - Roteiro: a Fase 3 reescrita em 3a (feita) e 3b (presença, com a taxa própria do cursor), e o E2E, o teste humano e a verificação divididos em 3a e 3b.
+>       - `docs/fase-3a.md`: as contradições do 4004 e do 4008.
+>       - `docs/casa.md`: os itens do teste humano do tempo real. A remoção é pelo dono, porque sair do grupo bloqueia o reconvite por 30 dias.
+>     - **E2E das correções do passo 11 pelo `e2e-validator` (20/12): APROVADO.**
+>       - Na execução única passaram 38 de 38 (desktop 23, mobile 5, producao 10). Com `--repeat-each=2`, 76 de 76, sem instáveis.
+>       - O tempo real, o "Sair" e o "apagar a conta" passaram em todas as rodadas.
+>       - Os avisos do StrictMode continuam iguais: 40 por execução, todos no dev (5273) e nenhum no `producao`.
+>     - **Re-revisão do `cybersecurity-reviewer` (20/12): APROVADO.**
+>       - O B1, o R1, o R2 e os opcionais O1 a O4 estão resolvidos, conferidos no código e nos testes. O O5 ficou fora, com justificativa aceita. Não há bloqueante nem recomendado novo, e a documentação confere com o código.
+>       - Opcionais novos aplicados:
+>         - a regra "membro ativo" virou o helper `isActiveMember` (`auth/access.ts`), usado pelo `requireMember` e pela varredura;
+>         - um teste trava o `cancelRefetch: false` do `members.changed`;
+>         - o README diz que o corte é quando a fila **passa** de 1 MiB;
+>         - o `docs/fase-3a.md` ganhou notas sobre o `autoPong`, o `closeTimeout`, o vínculo na varredura e o backoff.
+>       - Opcional não feito: um teste com cliente cru que não responde ao fechamento, para provar a guarda do `onMessage` e o `closeTimeout` pelo comportamento. Ele somaria 5 s à suíte, e a guarda já tem teste determinístico no hub. O `closeTimeout` também já tem teste pelo campo interno.
+>       - Validação desses opcionais pelo `test-runner` (20/12): **APROVADO.** Typecheck ok e 1525 testes em 123 arquivos, 0 falhas. Os 3 arquivos mexidos passaram 2 vezes seguidas.
+>     - **Incidente no passo 12 (20/12):** o agente da 3a reescreveu as duas seções "Fase 3" deste roteiro com um script que troca a fatia inteira entre dois títulos. Isso apagou a subseção "3b: grade de horários e replicar na semana", que a sessão paralela da 3b tinha acabado de escrever, e os itens de E2E e de teste humano dela, se estavam ali.
+>       - O resto do texto da 3b sobreviveu.
+>       - A sessão da 3b repôs o texto com edições pontuais (20/12):
+>         - a subseção "3b — Grade de horários e replicar na semana" no desenho da Fase 3;
+>         - o E2E e o "Você testa" dela;
+>         - a frase de abertura da Fase 3.
+>       - O agente da 3a conferiu: o texto está coerente com a 3a (o `version` só conta as tarefas, e o `members.changed` cobre o renomear).
+>       - Daqui em diante, o roteiro só é editado com trocas pontuais.
+>   - **Commit e push da 3a (20/12), a pedido do usuário.** O commit leva também o texto da 3b ampliada neste roteiro e no `docs/fase-3a.md`, escrito pela outra sessão, só documentação.
+>     - O primeiro push foi recusado: o `main` remoto já tinha o commit "sábado e domingo no quadro e 'Repetir também em'" (`7ba0465`).
+>     - O commit da 3a foi rebaseado sobre ele. Os conflitos foram só de texto, no CLAUDE.md e neste andamento, e os dois lados ficaram.
+>     - O código se juntou sem conflito, mas a combinação é nova. Os 7 dias encontram os eventos do tempo real, e o "Repetir" encontra o cache `{tasks, version}`. Por isso, a leva integrada vai de novo ao `test-runner` e ao `e2e-validator` antes do push.
+>     - **`test-runner` na leva integrada (20/12): REPROVADO por 1 teste.** Passaram 1551 de 1552.
+>       - O teste que falhou, no `shared/src/events.test.ts`, ainda tratava o dia 5 como inválido. Com 7 dias, o sábado é válido, e o schema estava certo. O teste agora usa o `DAY_COUNT` e aceita o sábado e o domingo.
+>       - O typecheck dos 5 alvos passou. O `npm audit` deu 0, e o `npm audit signatures` verificou 238 assinaturas. Os irmãos, os termos proibidos e o `new Date()` estão em ordem.
+>       - O "Repetir" sobre o cache novo e a migração 5 passaram.
+>     - **`test-runner` depois da correção (20/12): APROVADO.** Typecheck ok e 1552 testes em 125 arquivos, 0 falhas.
+>     - **`e2e-validator` na leva integrada (20/12): APROVADO.**
+>       - Execução única: 40 de 40 (desktop 24, mobile 5, producao 11).
+>       - Com `--repeat-each=2`: 80 de 80, sem instáveis.
+>       - O "Repetir" (desktop e producao), o feriado, a "Semana" com domingo, o tempo real, o "Sair" e o "apagar a conta" passaram em todas as rodadas.
+>       - Os avisos do StrictMode foram 41 por execução, todos no dev e nenhum no `producao`. O a mais vem da jornada nova do "Repetir".
+>     - Push feito depois dessas duas aprovações.
+>   - **Próximo passo:**
+>     - passo 13 da 3a: o usuário faz o backup, o worktree de casa é atualizado e o usuário faz o teste humano do `docs/casa.md`;
+>     - em paralelo, a pedido do usuário, começa o plano da 3b (`docs/fase-3b.md`), com a revisão do `cybersecurity-reviewer`.
+> - **Fase 3b ampliada (20/12/2026), a pedido do usuário.** Só o roteiro mudou, sem código.
+>   - **Pedido:**
+>     - adicionar e remover faixas de horário. Hoje a grade é fixa, de 05:00 a 22:00, e a grade configurável estava em "Depois (só se pedido)";
+>     - no computador, replicar uma tarefa nos outros dias da semana, puxando para o lado uma borda do cartão, como o redimensionar faz para baixo. As cópias aparecem como as tarefas já aparecem hoje;
+>     - no celular, trocar de dia arrastando para o lado, sem os botões dos dias, e dando a volta dentro da mesma semana: passar do domingo volta à segunda, e voltar da segunda vai ao domingo;
+>     - ver as tarefas dos outros quadros por cima do quadro aberto: um olho no cabeçalho abre um modal com os outros quadros da pessoa, cada um com um olho fechado. Abrir o olho de um quadro mostra as tarefas dele como fantasmas.
+>   - **Decisões do usuário (20/12), perguntadas pelo agente:**
+>     - a semana passa a ter **7 dias, de segunda a domingo, em todo lugar**: desktop, celular, banco e réplica. Hoje o quadro só tem segunda a sexta. Um ajuste para "de domingo a domingo" foi pedido e cancelado pelo usuário no mesmo dia;
+>     - **só o gesto** troca de dia no celular: a fileira de dias sai, sem botão no lugar. O teclado continua com ← →, mas o leitor de tela fica sem caminho para trocar de dia. O agente avisou desse custo e de que some a visão rápida dos dias com feriado ou agenda, e o usuário manteve a escolha.
+>   - **Onde ficou:**
+>     - as subseções "3b — Grade de horários e replicar na semana", "3b — Semana de segunda a domingo e troca de dia pelo gesto" e "3b — Ver as tarefas de outros quadros, em fantasma", na Fase 3;
+>     - os E2E, o teste humano e a verificação automática da 3b;
+>     - a nota de mudança na decisão "grade fixa", de 17/11.
+>
+>     A grade configurável saiu de "Depois", e o `docs/fase-3a.md` passou a citar os itens novos na 3b.
+>   - **Escolhas do agente, para o usuário confirmar no plano da 3b:**
+>     - "faixa" é uma linha de 30 min nas pontas da grade: cada quadro tem início e fim próprios (De e Até), e a grade continua contínua, sem buraco no meio;
+>     - a grade é do quadro: num grupo, todos veem a mesma, e só o dono a muda, como no renomear;
+>     - encolher a grade por cima de uma tarefa é recusado (409), em vez de mandar a tarefa ao deck;
+>     - a cópia é uma tarefa independente, com título, cor, conteúdo e duração, sem série nem recorrência. A checklist chega desmarcada;
+>     - um dia ocupado naquele horário é pulado e marcado na prévia, em vez de o gesto parar nele;
+>     - a prévia da cópia fica só na tela de quem arrasta. Os outros veem as cópias quando o servidor confirma;
+>     - o celular só recebe as cópias. Um caminho pelo teclado (ex.: "Copiar para…" no modal) fica em aberto;
+>     - o fantasma de outro quadro é só para ver: não abre, não se arrasta e não ocupa o horário. Pôr uma tarefa por cima dele é permitido;
+>     - o fantasma não chega em tempo real: ele é relido ao abrir o olho, quando a janela volta a ter foco e ao trocar de quadro. Deixar o socket assinar mais de um quadro seria a alternativa;
+>     - os olhos abertos ficam só na memória, como o menu e o deck, e recarregar a página fecha todos;
+>     - o olho é só do desktop. No celular, nem o botão nem os fantasmas.
+>   - **Próximo passo:** não muda. A 3a termina primeiro (a validação das correções do passo 11 e o passo 12), e o plano da 3b (`docs/fase-3b.md`) já nasce com esses itens.
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.
@@ -274,7 +486,7 @@ O quadro hoje é **local, de uma pessoa só e sem login**: um processo Node com 
 Restrição explícita: **simplicidade, fugindo de over-engineering.** O desenho abaixo escolhe, em cada ponto, a opção mais simples que ainda aguenta 500 pessoas e mantém as garantias de segurança que o projeto já tem (regras puras no `shared`, validação zod estrita, nenhuma rede de saída fora de um ponto guardado, nada de HTML montado à mão).
 
 ### Decisões do usuário (17/11/2026)
-- **Faixa de horário** = tarefa com duração (ocupa N slots seguidos no mesmo dia). Grade do quadro continua fixa (05:00–22:00).
+- **Faixa de horário** = tarefa com duração (ocupa N slots seguidos no mesmo dia). Grade do quadro continua fixa (05:00–22:00). **Mudou em 20/12/2026:** a grade passa a ter início e fim por quadro, na 3b. Atenção ao termo: no pedido de 20/12, "adicionar ou remover faixas de horário" fala das linhas de 30 min da grade, não das tarefas.
 - **Agendas:** Apple por **senha de app custodiada no servidor, criptografada** (aceita pela revisão de segurança **sob 8 condições**, listadas na Fase 4); Google por **OAuth**, com os dois escopos mais estreitos que servem (`calendar.events.readonly` + `calendar.calendarlist.readonly`, para a pessoa escolher quais calendários entram — um só escopo `calendar.readonly` seria mais largo e também sensível).
 - **Login com Google.** Cada pessoa escolhe um **nome de usuário**; o sistema gera o **handle `nome_NN`**, em que `NN` é uma **sequência global** que começa em `00` (**o `00` é o administrador**) e cresce de 1 em 1 sem limite (`99` → `100`). O handle é o que se usa para **achar pessoas e montar grupo**. Ajuste da revisão: o `00` não é "quem logar primeiro" (seria uma corrida numa URL pública), e sim a conta cujo e-mail está em `QUADRO_ADMIN_EMAIL`; e **quem pode criar conta** é decidido por domínio Workspace (`hd`) e/ou aprovação do admin, não cadastro aberto. **Mudou em 18/11/2026 (2a):** o usuário decidiu por cadastro aberto, aceitável enquanto tudo roda no 127.0.0.1; o mínimo para abrir na 2b está no Andamento.
 - **Agora:** só documentar.
@@ -433,22 +645,147 @@ A base de tudo que é multiusuário.
 - **CLAUDE.md:** a frase "o app não tem autenticação" e a regra "não abra túnel / não ponha IP na allowlist" são reescritas com a nova premissa (uma origem, `APP_ORIGIN`, sessão por cookie), não apenas ignoradas. A lista de dependências que tocam conteúdo externo passa a incluir `openid-client` (via `customFetch` guardado) e `ws` (parseia frames de clientes não confiáveis).
 
 ### Fase 3 — Tempo real e presença
-- **Transporte:** WebSocket em `/ws` (`ws` via `@fastify/websocket`). No upgrade, **nesta ordem**: limite de upgrades por IP/sessão, `Origin` presente e igual a `APP_ORIGIN` (ausente ou diferente → recusa antes de ler o cookie), sessão válida pelo cookie. A API `WebSocket` do navegador não manda header, então `X-Quadro-Client` não se aplica aqui; `Origin` exata + sessão basta (página de terceiro não forja `Origin`; cliente fora do navegador forja `Origin` mas não tem o cookie). Um socket por aba; assina um quadro de cada vez (`{t:'sub', boardId}`), com a mesma checagem de membro `active`.
-- **`BoardHub` (memória):** `Map<boardId, Set<socket>>`, cada socket carregando `sessionId` e `userId`. Interface pequena (`publish`, `subscribe`, `unsubscribe`, **`evict(boardId, userId)`**, **`evictSession(sessionId)`**) para que, se um dia houver mais de um processo, a implementação troque por Postgres `LISTEN/NOTIFY` sem tocar nas rotas.
-- **Revogação ao vivo (B4):** a checagem de membro no `sub` não basta. `DELETE .../members` chama `evict`; logout, expiração e desativação chamam `evictSession`. Teste: membro removido para de receber `task.*`, `positions` e presença na hora.
-- **Eventos de dado (servidor → cliente),** emitidos pelo repositório **depois do commit**, todos com `version`:
-  - `task.created {task}`, `task.updated {task}`, `task.deleted {id}`
-  - `positions {changes}` (mover, redimensionar, resetar) — reaproveita `applyPositions` no cliente
-  - `board.version {version}` ao assinar (o cliente compara e refaz o GET se divergir)
+Dividida em 19/12/2026: a **3a** (sincronização) está feita, e a **3b** (presença e, desde 20/12/2026, a grade de horários por quadro, replicar a tarefa na semana, a semana de segunda a domingo, a troca de dia pelo gesto no celular e ver as tarefas de outros quadros em fantasma) vem depois. O contrato da 3a está no `docs/fase-3a.md` e na seção "Tempo real" do CLAUDE.md. Onde este resumo e eles divergirem, valem eles.
+
+#### 3a — Sincronização (feita em 20/12/2026)
+- **Transporte:** `ws` puro em `/ws`, com `noServer` e o `upgrade` do próprio servidor. O `@fastify/websocket` saiu, porque traria o `duplexify` e esconderia a ordem das checagens.
+  - **Ordem no upgrade:** caminho, método, limite por IP (só atrás do proxy), `Host`, `Origin` exata (antes de ler o cookie), sessão, limite por sessão, tetos e só então o handshake.
+  - **Por que não há `X-Quadro-Client`:** a API `WebSocket` do navegador não manda header. Basta a `Origin` exata mais a sessão: uma página de terceiro não forja a `Origin`, e um cliente fora do navegador forja a `Origin`, mas não tem o cookie.
+  - **Assinatura:** cada socket assina um quadro de cada vez (`{t:'sub', boardId}`), com a checagem de membro `active` e a sessão revalidada.
+- **Registro e `BoardHub` (memória):**
+  - **Registro de conexões:** conta os tetos e serve à revogação. Um socket que ainda não assinou nada também conta.
+  - **`BoardHub`:** liga cada quadro às conexões dele (`publish`, `subscribe`, `unsubscribe`, `evict`, `evictBoard`).
+  - **Escala:** se um dia houver mais de um processo, a implementação troca por Postgres `LISTEN/NOTIFY` sem tocar nas rotas.
+- **Revogação ao vivo (B4):**
+  - remover ou sair do grupo → 4003;
+  - apagar o quadro → 4004;
+  - logout, login por cima, desativar e apagar a conta → 4001;
+  - a varredura de 30 s cobre o resto: sessão vencida, conta desativada e o vínculo com o quadro.
+- **Eventos (servidor → cliente),** publicados **depois do commit**, todos com `boardId`:
+
+  | Evento | O que leva |
+  |---|---|
+  | `ready` | a `version`, ao assinar |
+  | `task.created`, `task.updated` | a tarefa e a `version`. O `task.updated` vale também para o redimensionar |
+  | `task.deleted` | o `id` e a `version` |
+  | `positions` | as mudanças de posição e a `version`. Vale para o arraste, a troca e o reset, e o cliente reaproveita o `applyPositions` |
+  | `members.changed` | nada além do `boardId`, e não tem versão |
+
+  - O `version` conta só as mudanças nas tarefas, +1 por mutação.
+  - O `X-Quadro-Board-Version` vai nas respostas HTTP das tarefas.
+- **Cliente:**
+  - O `useBoardSocket(boardId)` aplica os eventos no cache `{tasks, version}`, a partir das regras puras do `boardSync.ts`.
+  - **Reconexão:** backoff de 1 s a 30 s, que só zera no `ready`, e um GET ao reconectar quando a versão diverge.
+  - **Aviso:** "Reconectando…" depois de 3 s sem conexão.
+- **Animação no celular:** FLIP com `element.animate`, medindo o cartão antes e depois de o cache mudar. O cartão novo entra com fade. Sem biblioteca de animação e sem animar com `prefers-reduced-motion`. Não usa `transition` por `style` porque a CSP estrita recusa estilo por atributo.
+
+#### 3b — Presença (a fazer; ganha plano próprio, com revisão de segurança)
 - **Presença (efêmera, nunca persistida):**
-  - `presence.members` ao entrar/sair: `{userId, handle, color}` (cor derivada do `seq`).
-  - `cursor {day, slot, fx, fy}` — posição **normalizada à célula**, não em pixels, para fazer sentido em telas diferentes. Cliente envia no máximo a 15 Hz; servidor coalesce por remetente a cada 50 ms e só retransmite para a sala. Só desktop envia; celular só recebe (e não desenha cursor).
-  - `drag {taskId, over: {day, slot} | null}` enquanto alguém arrasta: os outros veem um "fantasma" do cartão na célula alvo. No celular, isso é a "animação da movimentação" antes mesmo do commit.
-  - Quadro pessoal com 1 pessoa online: presença desligada (nada a transmitir).
-- **Cliente:** um hook `useBoardSocket(boardId)` que aplica os eventos no cache do TanStack Query (`setQueryData` nas chaves que hoje são `['tasks']`, que passam a `['boards', id, 'tasks']`). Reconexão com backoff (1 s → 30 s) e GET ao reconectar. A camada de cursores é um `<div>` por pessoa posicionado sobre o quadro, com o handle ao lado; texto só como texto.
-- **Animação no celular:** FLIP com CSS (`transform` + `transition`), medindo a posição do cartão antes e depois de o cache mudar; cartão novo entra com fade. Sem biblioteca de animação.
-- **Identidade carimbada pelo servidor (R7):** `userId`/`handle` de `cursor`, `drag` e `presence.members` vêm **da sessão do socket**, e o que é retransmitido é um objeto **reconstruído** pelo servidor, nunca o payload recebido (senão `{t:'cursor', userId: 7}` vira spoof). `drag` valida `taskId ∈ quadro` e `day/slot` no intervalo. Schemas zod `strict` por tipo de mensagem.
-- **Limites:** mensagem de entrada ≤ 1 KiB, 1 assinatura por socket, 20 sockets por sessão, `drag` limitado como `cursor`, desconectar quem exceder taxa. Teto de tarefas por quadro e rate limit de mutação por usuário (cada mutação é fan-out para a sala inteira).
+  - `presence.members` ao entrar e ao sair: `{userId, handle, color}` (a cor vem do `seq`).
+  - `cursor {day, slot, fx, fy}`: a posição é **normalizada à célula**, e não em pixels, para fazer sentido em telas diferentes.
+    - O cliente envia no máximo a 15 Hz.
+    - O servidor junta as posições de cada remetente a cada 50 ms e só retransmite para a sala.
+    - Só o desktop envia. O celular só recebe e não desenha cursor.
+  - `drag {taskId, over: {day, slot} | null}` enquanto alguém arrasta: os outros veem um "fantasma" do cartão na célula alvo.
+  - Num quadro pessoal com 1 pessoa online, a presença fica desligada, porque não há nada a transmitir.
+- **Identidade carimbada pelo servidor (R7):**
+  - O `userId` e o `handle` de `cursor`, `drag` e `presence.members` vêm **da sessão do socket**.
+  - O que é retransmitido é um objeto **reconstruído** pelo servidor, nunca o payload recebido. Senão, `{t:'cursor', userId: 7}` vira spoof.
+  - O `drag` valida `taskId ∈ quadro` e `day`/`slot` no intervalo.
+  - Cada tipo de mensagem tem um schema zod `strict`.
+- **Limites:**
+  - **A taxa da 3a não serve para a presença:** hoje são 30 mensagens por minuto por socket, pensadas só para o `sub`. O cursor, a 15 Hz, precisa de uma taxa própria, e o `drag` fica limitado como o cursor.
+  - **O resto continua:** 1 KiB por mensagem e desconexão de quem exceder a taxa.
+  - **Carga:** script descartável com 500 sockets a 10 Hz por 1 min, observando CPU e latência.
+- **Cursores na tela:** uma camada com um `<div>` por pessoa sobre o quadro, com o handle ao lado. O handle entra só como texto.
+
+#### 3b — Grade de horários e replicar na semana (a fazer; pedido do usuário em 20/12/2026)
+Os dois itens entram no plano da 3b, ao lado da presença. Nenhum depende do cursor nem do fantasma, então o plano escolhe a ordem dos passos. As escolhas ainda a confirmar estão no Andamento.
+
+**Grade de horários por quadro (adicionar e remover faixas)**
+- **Para a pessoa:** cada quadro tem início e fim próprios, de 30 em 30 min, entre 00:00 e 24:00.
+  - Acrescentar faixas é levar o início para antes ou o fim para depois. Remover é o contrário.
+  - O padrão continua 05:00–22:00, então nada muda para quem não mexer.
+- **Interface:** "Horário do quadro" (De e Até), aberto pelo menu, só para o dono. Um "+" acima da primeira linha e abaixo da última é um atalho opcional, decidido no plano.
+- **Modelo:** hoje o `slot` 0 é 05:00, e as 34 linhas estão fixas no `shared` (`SLOT_COUNT`, `SLOT_START_MINUTES`), nos schemas (inclusive o da tarefa em `events.ts`) e no `CHECK` da tabela `tasks`.
+  - O mais simples é o `slot` virar absoluto, num dia de 48 faixas (0 = 00:00), e o quadro guardar as fronteiras `grid_start` e `grid_end` (padrão 10 e 44).
+  - A migração soma 10 ao `slot` das tarefas que estão no quadro e refaz o `CHECK` com 48. Assim, mudar a grade nunca reescreve tarefas.
+- **Regras (`shared/src/move.ts`):** `planMove`, `planPlacement` e `maxSpanAt` recebem a grade do quadro no lugar da constante. Uma faixa fora dela responde 400 `VALIDATION` ("A tarefa não cabe até HH:MM", e o equivalente para antes do início).
+- **API:** `PATCH /api/boards/:boardId` aceita `{gridStart, gridEnd}`, só do dono, como o nome. A grade vai junto na lista de quadros.
+  - Encolher a grade por cima de uma tarefa responde 409 `CONFLICT`, e nada muda. A alternativa, a confirmar, é mandar essas tarefas ao deck, como o "Resetar quadro".
+  - O `version` do quadro não muda, porque desde a 3a ele só conta as tarefas.
+- **Tempo real:** a sala é avisada e relê a lista de quadros. O plano decide se reaproveita o `members.changed`, que já cobre o renomear, ou cria um evento próprio. O `cursor` e o `drag` da presença validam o `slot` contra a grade do quadro.
+- **Onde mais a grade aparece:** o `Board.tsx`, a agenda do celular (`AgendaDayGrid`, `web/src/lib/agenda.ts`), o "Quando" e o "Até" do modal (`slotChoices`, `endChoices`) e os rótulos (`slotLabel`, `slotTime`, `rangeLabel`). Os eventos da agenda fora da grade mantêm o comportamento de hoje.
+
+**Replicar a tarefa na semana (só no computador)**
+- **Gesto:** uma borda na lateral do cartão (`.task-card__replicate`), com o mesmo desenho do redimensionar: `pointerdown` com `stopPropagation` e `setPointerCapture`, fora do dnd-kit. Puxar para a direita cobre os dias seguintes, e para a esquerda, os anteriores, sempre entre segunda e domingo (ver a semana de 7 dias, abaixo) e sem dar a volta.
+  - O encaixe é por coluna, com a largura medida do `<td>` real. A regra pura fica em `web/src/lib/replicate.ts` (ex.: `daysFromPointer(startX, x, columnWidth, day)`).
+  - No jsdom, o teste faz stub do `getBoundingClientRect`, como no `TaskCard.test.tsx`.
+- **Visualização:** a mesma de hoje. Durante o gesto, cada dia coberto mostra a prévia do cartão no mesmo horário e com a mesma altura. Ao soltar, as cópias são cartões comuns.
+- **Dia ocupado:** se a faixa cruza outra tarefa naquele dia, ele é pulado, e a prévia o marca como ocupado. A alternativa, a confirmar, é parar no primeiro dia ocupado, como o redimensionar para na tarefa de baixo.
+- **A cópia:** leva título, cor, conteúdo e duração, no mesmo horário, e a checklist chega desmarcada (a confirmar).
+  - É uma tarefa independente: editar, mover ou apagar uma não mexe nas outras.
+  - Série e recorrência ficam de fora, porque pediriam um modelo novo.
+- **Soltar não abre o modal**, como no redimensionar. A borda é `aria-hidden`, e o caminho pelo teclado fica em aberto (ex.: "Copiar para…" no modal, que também serviria ao celular).
+- **API:** uma rota nova pelo id da tarefa (ex.: `POST /api/tasks/:id/replicate {days}`), com o quadro tirado da própria linha (`taskBoardForMember`).
+  - Tudo numa transação, com `planPlacement` em cada dia. Se alguém ocupou um dos horários nesse meio-tempo, a resposta é 409 `CONFLICT`, e nenhuma cópia é criada.
+  - Valem o teto de 500 tarefas, os de conteúdo, o limite de mutações e o `STORAGE_FULL`.
+  - A resposta traz as cópias e o `X-Quadro-Board-Version`.
+- **Tempo real:** um `task.created` por cópia, cada um com a sua versão, aplicados pela regra da 3a. A prévia não passa pela presença.
+- **Celular:** não tem o gesto. A agenda recebe as cópias como qualquer tarefa nova, com a animação da 3a.
+
+#### 3b — Semana de segunda a domingo e troca de dia pelo gesto (a fazer; pedido do usuário em 20/12/2026)
+As duas decisões são do usuário (ver o Andamento). A semana de 7 dias vem antes do gesto, porque o gesto dá a volta no domingo.
+
+**Semana de segunda a domingo, em todo lugar**
+- **Para a pessoa:** o quadro ganha sábado e domingo, no desktop e no celular. As tarefas que já existem não mudam de dia.
+- **Qual semana aparece:** hoje o `currentWorkWeek` (`web/src/lib/calendar.ts`) conta a semana a partir do domingo, então num domingo o quadro já mostra a semana seguinte. Com 7 dias, o domingo é o último dia da semana que começou na segunda anterior, e o quadro só vira na segunda.
+  - Consequência: uma jornada com `?hoje=` num domingo muda de semana. A do feriado (`?hoje=2026-11-15`, em `e2e/quadro.spec.ts`) passa a usar uma data da semana de 16/11.
+- **Banco e regras:** o `DAY_COUNT` (`shared/src/days.ts`) vai de 5 para 7. Com ele mudam os schemas, inclusive o da tarefa em `events.ts`, e o `CHECK (day BETWEEN 0 AND 4)`, que passa a ir de 0 a 6. A numeração continua: 0 é segunda, e entram o 5 (sábado) e o 6 (domingo).
+  - O SQLite não altera um `CHECK`, então a tabela `tasks` é recriada. Essa recriação e a da grade (`slot` absoluto) vão numa migração só.
+- **Agenda da Apple:** o intervalo da semana no servidor (`calendarService.ts`, hoje segunda + 5 dias) passa a ir até segunda + 7, para trazer os eventos do fim de semana.
+- **Desktop:** o quadro passa a ter 7 colunas, mais estreitas. O plano confere a largura mínima do cartão e o que acontece quando falta espaço (rolagem lateral ou o deck recolhido).
+- **Onde mais os 5 dias aparecem:** os rótulos e nomes dos dias, a visualização "Semana" do celular, o "Quando" do modal, os feriados da semana, a réplica (agora de segunda a domingo) e o `cursor` e o `drag` da presença.
+- **Documentação:** o CLAUDE.md e o README deixam de dizer "colunas de segunda a sexta" na leva da implementação.
+
+**Troca de dia pelo gesto, no celular**
+- **Para a pessoa:** nas visualizações "Dia" e "Dia completo", a fileira de botões dos dias (`DayTabs`) sai. Para trocar de dia, a pessoa arrasta o painel para o lado: para a esquerda, vai ao dia seguinte; para a direita, ao anterior.
+  - **A volta fica na mesma semana:** passar do domingo volta à segunda, e voltar da segunda vai ao domingo. O gesto nunca troca de semana.
+  - O título do painel (dia, data, "hoje", feriado e agenda) continua. É ele que diz em que dia a pessoa está.
+  - A visualização "Semana" não muda.
+- **Como o gesto funciona:** o painel acompanha o dedo, e o dia vizinho entra pelo lado. Ao soltar, ele troca de dia se passou de um limite (uma parte da largura, ou um movimento rápido) e volta para o lugar se não passou.
+  - As regras puras ficam em `web/src/lib/swipe.ts`: o dia vizinho com a volta (ex.: `nextDay(day, direção)`) e a decisão de trocar (ex.: `swipeDecision(dx, dy, largura, velocidade)`).
+  - São pointer events próprios, sem biblioteca. O `touch-action: pan-y`, no CSS por classe, deixa a rolagem vertical com o navegador, e o gesto só arma quando o movimento é mais lateral que vertical.
+  - Um arraste não vira clique: tocar numa tarefa ou no "+ livre" continua abrindo, mas soltar depois de arrastar não abre nada.
+  - A animação usa `element.animate` ou o `style` do React (CSSOM), que a CSP estrita permite, e não anima com `prefers-reduced-motion`. Trocar de dia continua sem disparar o FLIP das tarefas da 3a.
+  - O gesto de voltar do sistema nasce na borda da tela. O plano confere, no Android e no iPhone, se o painel precisa de uma margem.
+- **Acessibilidade (decisão do usuário, com o custo registrado):**
+  - Sem botões, o painel recebe foco e troca de dia com ← → no teclado. O leitor de tela fica sem caminho para trocar de dia.
+  - Some também a visão rápida dos dias com feriado ou agenda, porque só o dia aberto mostra as bolinhas.
+  - O padrão de abas (`tablist` e `tabpanel`) sai, e o painel vira uma região com o título do dia.
+- **Desktop:** não muda, porque mostra todos os dias de uma vez.
+
+#### 3b — Ver as tarefas de outros quadros, em fantasma (a fazer; pedido do usuário em 20/12/2026)
+Não confundir com o "fantasma do arraste" da presença. Aqui, o fantasma é uma tarefa de outro quadro da própria pessoa, mostrada por cima do quadro aberto, só na tela dela. As escolhas ainda a confirmar estão no Andamento.
+
+- **Para a pessoa:**
+  - No cabeçalho, um botão com o ícone de olho abre um modal com os outros quadros de que ela é membro ativa, o pessoal e os grupos, sem o quadro aberto.
+  - Ao lado de cada quadro há um olho fechado. Clicar abre o olho, e as tarefas daquele quadro aparecem no quadro aberto como fantasmas: no mesmo dia e horário, translúcidas e com o título. Clicar de novo fecha o olho e tira os fantasmas.
+  - O botão do olho só aparece quando há outro quadro, e mostra quantos olhos estão abertos (ex.: um selo, como o "Menu" faz com os convites).
+- **O fantasma é só para ver:** não abre o modal, não se arrasta e não ocupa o horário.
+  - Ele fica numa camada abaixo das tarefas do quadro aberto, com `pointer-events: none`, para não atrapalhar o arraste, o redimensionar, a réplica nem o clique.
+  - As regras de sobreposição (`planMove`, `planPlacement`) continuam olhando só o quadro aberto, então pôr uma tarefa por cima de um fantasma é permitido.
+  - Dois fantasmas no mesmo horário, de quadros diferentes, e um fantasma sob uma tarefa precisam continuar legíveis. O plano escolhe o desenho (ex.: borda tracejada, faixa ao lado e o nome do quadro).
+  - O desenho usa classe e o `style` do React (CSSOM), dentro da CSP estrita. Os dois olhos (aberto e fechado) entram no `icons.tsx`, em SVG próprio.
+- **Dados:** não há rota nova. As tarefas vêm do `GET /api/boards/:boardId/tasks` de sempre, com a mesma checagem de membro, e ficam no mesmo cache (`['boards', id, 'tasks']`) que o quadro usa quando é aberto.
+  - **Atualização:** o socket da 3a assina um quadro de cada vez, então o fantasma não chega em tempo real. O padrão é reler a lista ao abrir o olho, quando a janela volta a ter foco e ao trocar de quadro.
+  - A alternativa, a confirmar, é deixar o socket assinar mais de um quadro. Isso muda o limite de 1 assinatura da 3a e passa pelo `cybersecurity-reviewer`.
+  - **Quadro que sumiu:** sair de um grupo, ser removido (4003) ou o grupo ser apagado (4004) fecha o olho daquele quadro na hora, sem buscar de novo. Um GET com 404 reprovaria o E2E pelo console.
+- **Onde fica a escolha:** só na memória do `Shell`, como o menu e o deck. Recarregar a página fecha todos os olhos. O `localStorage` continua só com a visualização da agenda e o quadro aberto, como manda o CLAUDE.md.
+- **Privacidade:** o fantasma existe só na tela de quem abriu o olho. Nada dele vai ao servidor, à presença (`cursor`, `drag`) nem aos outros membros do quadro aberto.
+- **Grade e semana:** o fantasma usa o `slot` absoluto da grade nova. A parte que cai fora da grade do quadro aberto não aparece, e o plano decide se avisa. Com 7 dias, vale para todos eles.
+- **Celular:** o padrão, a confirmar, é não ter o olho, porque a agenda do celular é uma lista por dia e o fantasma se confundiria com o "+ livre".
+- **Acessibilidade:** o olho de cada quadro é um botão com `aria-pressed` e nome próprio (ex.: "Mostrar as tarefas de Casa"). O fantasma é `aria-hidden`, porque é só visual. Quem usa leitor de tela abre o próprio quadro.
 
 ### Fase 4 — Agendas por pessoa (Apple e Google)
 Generaliza a integração atual: deixa de ser global por flag e passa a ser **por usuário, ligada pela interface**.
@@ -493,7 +830,7 @@ Generaliza a integração atual: deixa de ser global por flag e passa a ser **po
 - **Alternativa "link de calendário público" (se mantida na interface):** não é "sem risco", é risco diferente — a URL é portadora e expõe **todos** os detalhes do evento a quem a tiver. Se entrar, é segredo e vai cifrada do mesmo jeito.
 
 ### Depois (só se pedido)
-Grade de horários configurável por quadro; convite por link; notificações; exportar quadro; Postgres (quando houver segundo processo); parse de ICS em `worker_threads` (quando medido).
+Convite por link; notificações; exportar quadro; Postgres (quando houver segundo processo); parse de ICS em `worker_threads` (quando medido).
 
 ## O que deliberadamente **não** entra
 - Microsserviços, Redis, fila/broker, Kubernetes, múltiplas instâncias.
@@ -509,7 +846,7 @@ Grade de horários configurável por quadro; convite por link; notificações; e
 | 0 | `@playwright/test` (dev) | testes E2E no navegador | navegador baixado num passo explícito (`ignore-scripts` continua); só Chromium; o servidor de teste nunca sobe com `--agenda` |
 | 2 | `openid-client` | OIDC do Google (login) e OAuth incremental (agenda) | faz HTTP próprio → recebe `customFetch` guardado (allowlist Google); entra na lista do CLAUDE.md de dependências que tocam conteúdo externo |
 | 2 | `@fastify/cookie` (os estáticos e o limite de taxa viraram código próprio na 2b) | sessão | `@fastify/static` e `@fastify/rate-limit` saíram em 19/11/2026: a rota curinga do primeiro quebraria a lista fechada de rotas públicas, e o segundo não usa o relógio injetado |
-| 3 | `@fastify/websocket` (traz `ws`) | WebSocket | `ws` parseia frames de clientes não confiáveis → também entra na lista do CLAUDE.md |
+| 3 | `ws` puro (o `@fastify/websocket` saiu em 19/12/2026, no plano da 3a) | WebSocket | `ws` parseia frames de clientes não confiáveis → também entra na lista do CLAUDE.md. Com `noServer` e o `upgrade` do próprio servidor, a ordem das checagens fica explícita, e o plugin traria o `duplexify`. Versão: a mais nova com pelo menos 14 dias, sem `bufferutil` nem `utf-8-validate` (ver `docs/fase-3a.md`) |
 | 4 | nenhuma (`node:crypto`, `fetch` guardado) | cifra e Google Calendar REST | — |
 
 Fora do npm: Caddy e Litestream, na imagem/VM. Opcional, não adotado agora: ids opacos (UUID) para `users`/`boards`/`tasks` nas URLs — a autorização já cobre; fica como redução de superfície para depois.
@@ -577,18 +914,75 @@ O roteiro manual cobre só o que um agente não pode ou não deve fazer: usar co
 - Revise o texto da `/privacidade`, publique a página e peça a verificação do Google, que leva semanas.
 
 ### Fase 3 — Tempo real
+#### 3a — Sincronização
+**E2E** (`e2e/tempo-real.spec.ts` e o fim do `mobile.spec.ts`, com uma segunda pessoa por `openAs`):
+- A cria, edita, move, reseta e apaga, e B vê tudo sem recarregar, com uma única assinatura. Este teste roda também no `producao`, sob a CSP estrita;
+- depois que A remove B do grupo, o quadro some para B, o título da tarefa de A sai do DOM de B, e B volta para o "Meu quadro";
+- sem rede, B mostra "Reconectando…", e a mudança feita nesse tempo chega quando a rede volta;
+- no celular (Pixel 7), B recebe a mudança na visualização "Semana", inclusive a tarefa sem horário.
+
+**Você testa** na versão de casa, com duas contas do mesmo grupo (uma em janela anônima ou em outro aparelho):
+- Mexa numa conta (criar, editar, arrastar, redimensionar, apagar e "Resetar quadro"). A outra deve ver tudo sem recarregar, no desktop e no celular.
+- No celular, a mudança deve chegar com animação.
+- Desligue o Wi-Fi por alguns segundos e religue. "Reconectando…" deve aparecer e sumir sozinho, e o quadro deve ficar igual ao da outra pessoa.
+- Remova a outra pessoa do grupo. Ela deve parar de ver o quadro na hora.
+- No DevTools > Network > WS, a conexão `wss://quadro.<tailnet>.ts.net/ws` deve ficar aberta, com as mensagens chegando na aba Messages. O status pode aparecer como 101 ou, por HTTP/2, como 200. Os dois estão certos.
+
+#### 3b — Presença
 **E2E** (dois `browserContext`, mais um contexto de celular):
 - o cursor de A aparece para B;
-- quando A move uma tarefa, B vê a animação;
-- o celular recebe a mudança;
-- depois que A remove B do grupo, B para de receber atualizações.
+- quando A arrasta uma tarefa, B vê o fantasma antes de A soltar;
+- o celular recebe o arraste, mas não desenha cursor;
+- depois que A remove B do grupo, B para de receber a presença.
 
-**Você testa** com duas contas do mesmo grupo (uma em janela anônima ou em outro computador):
+**Você testa** com duas contas do mesmo grupo:
 - Mova o mouse numa delas. O cursor deve aparecer na outra com o handle e andar sem travar.
 - Arraste uma tarefa numa delas. A outra deve ver o fantasma antes de você soltar e a tarefa andando depois.
-- No celular, a mudança deve chegar com animação, sem recarregar a página.
-- Desligue o Wi-Fi por alguns segundos e religue. O app deve reconectar sozinho e o quadro deve ficar igual ao da outra pessoa.
-- Remova a outra pessoa do grupo. Ela deve parar de ver o quadro na hora.
+
+#### 3b — Grade de horários e replicar na semana
+**E2E:**
+- o dono leva o quadro para 06:00–23:00: a linha 05:00 – 05:30 some, a 22:30 – 23:00 aparece, e a outra pessoa do grupo vê a mudança sem recarregar;
+- encolher a grade por cima de uma tarefa dá o aviso, e nada muda;
+- puxar a borda lateral de uma tarefa de segunda até quinta cria as cópias de terça a quinta, no mesmo horário e com a mesma duração, e pula o dia ocupado;
+- soltar a borda não abre o modal, e editar uma cópia não muda a original;
+- a réplica roda também no `producao`, sob a CSP estrita.
+
+**Você testa:**
+- Depois da migração, as tarefas que você já tinha continuam no mesmo horário, e a grade segue 05:00–22:00.
+- Acrescente uma faixa antes de 05:00 e outra depois de 22:00, e depois remova as duas. Confira também no celular.
+- Puxe a borda lateral de uma tarefa até domingo. A prévia deve andar de coluna em coluna, e as cópias devem aparecer como tarefas comuns.
+- Diga se pular o dia ocupado e a checklist desmarcada são o que você quer.
+- Com a outra conta, veja a mudança de grade e as cópias chegando sem recarregar.
+
+#### 3b — Semana de segunda a domingo e troca de dia pelo gesto
+**E2E:**
+- o quadro do desktop mostra 7 colunas, de segunda a domingo, e uma tarefa arrastada para o sábado continua lá depois de recarregar;
+- com `?hoje=` num domingo, o quadro mostra a semana que termina nele;
+- no celular (Pixel 7), na visualização "Dia", arrastar o painel para a esquerda leva ao dia seguinte. Do domingo, leva à segunda, e da segunda, para a direita, leva ao domingo;
+- um arraste curto volta ao mesmo dia, e soltar depois de arrastar sobre uma tarefa não abre o modal;
+- não há mais botão de dia na tela.
+
+O gesto é simulado com eventos de toque despachados, porque o `touchscreen` do Playwright só tem `tap`.
+
+**Você testa:**
+- No desktop, as tarefas que você já tinha continuam nos mesmos dias, e o sábado e o domingo aparecem. Veja se as 7 colunas cabem bem na sua tela.
+- No celular de verdade, troque de dia arrastando para os dois lados, e dê a volta no domingo e na segunda. A rolagem vertical do "Dia completo" deve continuar normal.
+- Confira que o gesto de voltar do sistema não atrapalha e que tocar numa tarefa continua abrindo.
+- No seu `npm run dev:agenda` local (só você o roda), os eventos de sábado e domingo aparecem.
+
+#### 3b — Ver as tarefas de outros quadros, em fantasma
+**E2E:**
+- com uma tarefa no "Meu quadro", a pessoa abre um grupo, abre o olho do "Meu quadro" no modal, e a tarefa aparece como fantasma no mesmo dia e horário. Fechar o olho tira o fantasma;
+- o fantasma não abre o modal, e arrastar uma tarefa do grupo para o horário dele funciona;
+- a outra pessoa do grupo não vê o fantasma;
+- quem só tem o quadro pessoal não vê o botão do olho;
+- sair do grupo com o olho aberto não deixa 404 no console;
+- o fantasma roda também no `producao`, sob a CSP estrita.
+
+**Você testa:**
+- Abra um grupo, abra o olho do seu quadro pessoal e veja se dá para distinguir o fantasma das tarefas do grupo, inclusive quando os dois estão no mesmo horário.
+- Abra o olho de mais de um quadro ao mesmo tempo e diga se continua legível.
+- Mude uma tarefa do outro quadro noutra aba e veja quando o fantasma se atualiza. Diga se reler quando a janela volta a ter foco basta, ou se ele precisa chegar em tempo real.
 
 ### Fase 4 — Agendas por pessoa
 **E2E:** só com a agenda desligada e os erros de validação do formulário de conexão. Agentes nunca ligam a agenda.
@@ -610,7 +1004,35 @@ O roteiro manual cobre só o que um agente não pode ou não deve fazer: usar co
 - **Sempre:** `npm run typecheck`, `npm test` (0 falhas, 0 pulados), `npm run test:e2e` pelo `e2e-validator` quando a fase mexe na tela (a partir da Fase 0), greps do CLAUDE.md, teste irmão para todo `.ts/.tsx`, `npm audit` e assinaturas a cada dependência nova.
 - **Fase 1:** os casos listados na fase.
 - **Fase 2:** testes com um **IdP falso** (nunca o Google) atrás de uma interface `IdentityProvider`; callback sem o cookie `__Host-quadro_oauth` → 400 e a sessão anterior não é reaproveitada (B6); login com `hd` fora da allowlist não cria `users` (B2); segundo login antes do `QUADRO_ADMIN_EMAIL` não vira `seq 0` (B1); rotas de quadro com 3 usuários (owner/editor/viewer e um intruso); `PATCH` em tarefa de outro quadro → **404** mesmo mandando `boardId` do próprio quadro (B3); método não seguro sem `Origin` → 403; cookie com `__Host-` e flags corretas; lookup por handle inexistente e desativado respondem igual; convite precisa de aceite; CSP do HTML sem `unsafe-inline`.
-- **Fase 3:** servidor real em porta efêmera com 2 clientes `ws`: evento chega com `version` certa; versão pulada força GET; upgrade sem `Origin`, com `Origin` errado ou sem sessão é recusado; **membro removido para de receber na hora** (B4); `cursor` com `userId` forjado sai carimbado com o da sessão (R7); taxa de cursor é cortada. Carga: script descartável (no scratchpad, não no repositório) com 500 sockets a 10 Hz por 1 min, observando CPU e latência.
+- **Fase 3a** (a lista completa está na "Verificação" do `docs/fase-3a.md`): servidor real em porta efêmera com clientes `ws`.
+  - Cada evento chega com a `version` certa, e uma versão pulada força o GET.
+  - Upgrade sem `Origin`, com `Origin` errada ou sem sessão é recusado antes de ler o cookie.
+  - **O membro removido para de receber na hora** (B4).
+  - Os tetos contam os sockets que ainda não assinaram nada, e uma conexão fechada nunca volta ao hub.
+  - Um cliente que não lê é derrubado sem atrasar os outros.
+  - Carga: script descartável (no scratchpad, não no repositório) com 200 sockets num quadro e 50 mutações, medindo latência e memória.
+- **Fase 3b:** o `cursor` com `userId` forjado sai carimbado com o da sessão (R7), e a taxa de cursor é cortada. Carga: script descartável com 500 sockets a 10 Hz por 1 min, observando CPU e latência.
+- **Fase 3b, grade e réplica:**
+  - a migração soma 10 ao `slot`, e nenhuma tarefa muda de horário;
+  - uma faixa fora da grade dá 400;
+  - encolher a grade por cima de uma tarefa dá 409, e nada muda;
+  - só o dono muda a grade;
+  - uma réplica com um dia ocupado no meio da transação dá 409, sem nenhuma cópia;
+  - a réplica respeita o teto de 500 tarefas;
+  - sai um `task.created` por cópia, com versões seguidas;
+  - o `daysFromPointer` fica preso entre segunda e domingo.
+- **Fase 3b, semana de 7 dias e gesto:**
+  - a migração aceita `day` 5 e 6, recusa o 7, e nenhuma tarefa muda de dia;
+  - num domingo, a semana do quadro é a de segunda a domingo que termina nele;
+  - a agenda pede o intervalo de segunda até a segunda seguinte;
+  - o `nextDay` dá a volta nos dois sentidos, e o `swipeDecision` não troca de dia com movimento vertical, curto ou lento;
+  - o `MobileAgenda` troca de dia pelo gesto e por ← →, e o arraste não dispara clique.
+- **Fase 3b, fantasmas de outros quadros:**
+  - o modal lista só os outros quadros ativos da pessoa, sem o aberto;
+  - abrir e fechar o olho mostra e tira as tarefas daquele quadro, sem mexer nas do quadro aberto;
+  - o fantasma não recebe clique nem é destino do arraste, e o `planMove` não o enxerga;
+  - o quadro que sai da lista (sair, 4003, 4004) fecha o olho sem nenhum GET depois;
+  - nada do fantasma vai para o `localStorage` nem para o socket.
 - **Fase 4:** testes com fixtures de CalDAV e de JSON do Google escritos à mão; `secrets.test.ts` prova que `inspect`/`JSON.stringify`/log do serviço não contêm o segredo, que `authorization()` não retém claro entre chamadas e que AAD errado falha (B7); PROPFIND de teste recusa senha errada sem gravar e respeita o rate limit (R4); credencial Apple nunca sai para host Google e vice-versa (R2); payload `busy` não contém a chave `title` e o opt-in cai ao sair do quadro (B5); desconectar purga o cache na hora (R9); entrada com mais de 5 min é devolvida na hora e atualizada em segundo plano; falha de rede mantém o último resultado bom; 401/403 apaga o cache da conexão; logout ou 30 min sem uso esvaziam tudo (testado com relógio fixo); sem `--agenda` nenhuma requisição sai mesmo com conexão no banco.
 - **Privacidade e incidente:**
   - `/privacidade` abre sem login e mostra o `QUADRO_CONTACT_EMAIL`.

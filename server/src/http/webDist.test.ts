@@ -5,9 +5,14 @@ import type { FastifyInstance, RouteOptions } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTempDb, type TempDb } from '../../test/helpers/tempDb';
 import { buildApp } from '../app';
-import { ASSET_CACHE_CONTROL, HTML_PERMISSIONS_POLICY, HTML_SECURITY_POLICY, WebDistError, loadWebDist } from './webDist';
+import { ASSET_CACHE_CONTROL, HTML_PERMISSIONS_POLICY, WebDistError, htmlSecurityPolicy, loadWebDist } from './webDist';
 
 const HOST = { host: '127.0.0.1:3001' };
+/** O APP_ORIGIN do app de teste: a CSP sai dele, e não do Host da requisição. */
+const APP_ORIGIN = new URL('https://quadro.example.com');
+const HTML_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+  "connect-src 'self' wss://quadro.example.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const INDEX = '<!doctype html><title>Quadro</title><script type="module" src="/assets/index-abc123.js"></script>';
 
 let dir: string;
@@ -43,6 +48,7 @@ async function start(routes?: string[]) {
   app = buildApp({
     db: temp.db,
     webDist: loadWebDist(dir),
+    auth: { appOrigin: APP_ORIGIN },
     onRoute: routes
       ? (route: RouteOptions) => {
           const methods = Array.isArray(route.method) ? route.method : [route.method];
@@ -76,7 +82,7 @@ describe('rotas do web', () => {
       expect(res.statusCode, url).toBe(200);
       expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
       expect(res.body).toBe(INDEX);
-      expect(res.headers['content-security-policy']).toBe(HTML_SECURITY_POLICY);
+      expect(res.headers['content-security-policy']).toBe(HTML_POLICY);
       expect(res.headers['permissions-policy']).toBe(HTML_PERMISSIONS_POLICY);
       expect(res.headers['cache-control']).toBe('no-store');
       expect(res.headers['x-frame-options']).toBe('DENY');
@@ -85,12 +91,37 @@ describe('rotas do web', () => {
   });
 
   it('a CSP do HTML não tem nada inline nem de fora', () => {
-    expect(HTML_SECURITY_POLICY).not.toMatch(/unsafe-|\*|https?:|data: .*script/);
-    expect(HTML_SECURITY_POLICY).toContain("script-src 'self'");
-    expect(HTML_SECURITY_POLICY).toContain("style-src 'self'");
-    expect(HTML_SECURITY_POLICY).toContain("frame-ancestors 'none'");
-    expect(HTML_SECURITY_POLICY).toContain("object-src 'none'");
-    expect(HTML_SECURITY_POLICY).toContain("base-uri 'none'");
+    const policy = htmlSecurityPolicy(APP_ORIGIN);
+    expect(policy).toBe(HTML_POLICY);
+    expect(policy).not.toMatch(/unsafe-|\*|https?:|data: .*script/);
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("style-src 'self'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).toContain("base-uri 'none'");
+  });
+
+  it('o connect-src leva só o WebSocket do APP_ORIGIN: wss com https, ws com http, nunca o esquema sozinho', () => {
+    const connectSrc = (origin: string) => /connect-src ([^;]*);/.exec(htmlSecurityPolicy(new URL(origin)))?.[1];
+    expect(connectSrc('https://quadro.example.com')).toBe("'self' wss://quadro.example.com");
+    expect(connectSrc('https://quadro.exemplo.ts.net:8443/')).toBe("'self' wss://quadro.exemplo.ts.net:8443");
+    // O projeto `producao` do E2E.
+    expect(connectSrc('http://127.0.0.1:3201')).toBe("'self' ws://127.0.0.1:3201");
+    for (const origin of ['https://quadro.example.com', 'http://127.0.0.1:3201']) {
+      const sources = connectSrc(origin)?.split(' ') ?? [];
+      expect(sources).not.toContain('wss:');
+      expect(sources).not.toContain('ws:');
+      expect(sources.some((source) => source.includes('*'))).toBe(false);
+    }
+    expect(() => htmlSecurityPolicy(new URL('ftp://quadro.example.com'))).toThrow(WebDistError);
+  });
+
+  it('a CSP sai do APP_ORIGIN, não do Host da requisição', async () => {
+    const server = await start();
+    const res = await server.inject({ method: 'GET', url: '/', headers: { host: 'localhost:3001' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-security-policy']).toBe(HTML_POLICY);
+    expect(String(res.headers['content-security-policy'])).not.toContain('localhost');
   });
 
   it('assets com hash ficam em cache para sempre, com o tipo certo e a CSP da API', async () => {

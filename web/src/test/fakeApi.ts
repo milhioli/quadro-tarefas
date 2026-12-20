@@ -89,6 +89,8 @@ export interface FakePerson {
 export interface FakeApi extends ApiClient {
   /** Estado atual das tarefas de todos os quadros (cópia), na ordem do servidor. */
   readonly tasks: Task[];
+  /** Versão do quadro, como no servidor: +1 a cada mudança de tarefa (começa em 0). */
+  versionOf(boardId: number): number;
   readonly calls: Array<{ method: ApiMethod; args: unknown[] }>;
   /** A próxima chamada do método falha com `error`. */
   failNext(method: ApiMethod, error?: ApiError): void;
@@ -139,6 +141,15 @@ export function createFakeApi(initial: readonly Task[] = []): FakeApi {
   let nextSeq = 1;
   let info: PublicInfo = structuredClone(FAKE_INFO);
   let accounts: AdminUser[] = [structuredClone(FAKE_ADMIN_ACCOUNT)];
+  const versions = new Map<number, number>();
+
+  const versionOf = (boardId: number) => versions.get(boardId) ?? 0;
+  /** Uma mudança de tarefa no quadro: a versão sobe 1 (como o `bump` do repositório). */
+  function bump(boardId: number): number {
+    const next = versionOf(boardId) + 1;
+    versions.set(boardId, next);
+    return next;
+  }
 
   /** Como o servidor: para quem não é admin, a rota "não existe". */
   function requireAdmin(): MeUser {
@@ -224,6 +235,7 @@ export function createFakeApi(initial: readonly Task[] = []): FakeApi {
     get tasks() {
       return copy(serverOrder(tasks));
     },
+    versionOf,
     calls,
 
     failNext(method, error = new ApiError(500, 'INTERNAL', 'Erro interno. Tente novamente.')) {
@@ -273,7 +285,7 @@ export function createFakeApi(initial: readonly Task[] = []): FakeApi {
 
     async listTasks(boardId) {
       await enter('listTasks', [boardId]);
-      return copy(serverOrder(ofBoard(boardId)));
+      return { tasks: copy(serverOrder(ofBoard(boardId))), version: versionOf(boardId) };
     },
 
     async createTask(boardId, input) {
@@ -294,7 +306,7 @@ export function createFakeApi(initial: readonly Task[] = []): FakeApi {
       };
       // Calcula tudo antes de gravar: em conflito, nada muda (como a transação do servidor).
       tasks = withBoard(boardId, place([...board, task], task.id, input.position));
-      return copy(find(task.id));
+      return { data: copy(find(task.id)), version: bump(boardId) };
     },
 
     async updateTask(id, patch) {
@@ -314,33 +326,43 @@ export function createFakeApi(initial: readonly Task[] = []): FakeApi {
           : undefined;
       const board = ofBoard(current.boardId).map((t) => (t.id === id ? updated : t));
       tasks = withBoard(current.boardId, place(board, id, patch.position ?? keepCell));
-      return copy(find(id));
+      return { data: copy(find(id)), version: bump(current.boardId) };
     },
 
     async deleteTask(id) {
       await enter('deleteTask', [id]);
-      find(id);
+      const { boardId } = find(id);
       tasks = tasks.filter((t) => t.id !== id);
+      return { version: bump(boardId) };
     },
 
     async moveTask(id, to) {
       await enter('moveTask', [id, to]);
       const { boardId } = find(id);
       const board = ofBoard(boardId);
+      let changes: ReturnType<typeof planMove>;
       try {
-        tasks = withBoard(boardId, applyPositions(board, planMove(board, id, to)));
+        changes = planMove(board, id, to);
       } catch (error) {
         throw toApiError(error);
       }
-      return copy(serverOrder(ofBoard(boardId)));
+      // Como o servidor: o que não muda nada não sobe a versão.
+      if (changes.length > 0) {
+        tasks = withBoard(boardId, applyPositions(board, changes));
+        bump(boardId);
+      }
+      return { tasks: copy(serverOrder(ofBoard(boardId))), version: versionOf(boardId) };
     },
 
     async resetBoard(boardId) {
       await enter('resetBoard', [boardId]);
       const board = ofBoard(boardId);
       const changes = planReset(board);
-      tasks = withBoard(boardId, applyPositions(board, changes));
-      return { tasks: copy(serverOrder(ofBoard(boardId))), moved: changes.length };
+      if (changes.length > 0) {
+        tasks = withBoard(boardId, applyPositions(board, changes));
+        bump(boardId);
+      }
+      return { tasks: copy(serverOrder(ofBoard(boardId))), moved: changes.length, version: versionOf(boardId) };
     },
 
     async listCalendarEvents(mondayIso) {

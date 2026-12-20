@@ -66,6 +66,8 @@ describe('createLimiters', () => {
       mutation: { limit: 300, windowMs: 300_000 },
       groupCreate: { limit: 10, windowMs: 3_600_000 },
       invite: { limit: 30, windowMs: 86_400_000 },
+      wsUpgradeIp: { limit: 60, windowMs: 300_000 },
+      wsUpgradeSession: { limit: 30, windowMs: 300_000 },
     });
     expect(Object.isFrozen(RATE_LIMITS)).toBe(true);
   });

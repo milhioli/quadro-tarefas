@@ -57,6 +57,8 @@ export function buildViteConfig(env: Env): UserConfig {
       proxy: {
         // changeOrigin: false preserva o Host original, que o guard da API confere.
         '/api': { target: `http://${WEB_HOST}:${apiPort}`, changeOrigin: false },
+        // O WebSocket do tempo real (Fase 3a): só o caminho exato, como no servidor. Host e Origin seguem intactos.
+        '^/ws$': { target: `http://${WEB_HOST}:${apiPort}`, ws: true, changeOrigin: false },
       },
     },
     build: {

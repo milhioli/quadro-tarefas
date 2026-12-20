@@ -32,6 +32,10 @@ import { registerHealthRoutes } from './routes/health';
 import { registerInfoRoutes } from './routes/info';
 import { registerInviteRoutes } from './routes/invites';
 import { registerTaskRoutes } from './routes/tasks';
+import { createBoardHub, type BoardHubOptions } from './realtime/boardHub';
+import { createConnectionRegistry, type ConnectionLimits } from './realtime/connections';
+import { createRealtimeNotifier } from './realtime/notifier';
+import { registerRealtime, type RealtimeOptions } from './realtime/wsServer';
 import { registerRetention } from './retention';
 
 export const BODY_LIMIT_BYTES = 256 * 1024;
@@ -72,6 +76,8 @@ export interface BuildAppOptions {
   taskLimits?: Partial<TaskLimits>;
   /** Job diário de retenção (servidor normal). Desligado nos testes e no E2E. */
   retention?: boolean;
+  /** Tempo real: o ping e os tetos de conexões e do hub. Padrão: os do plano (os testes trocam). */
+  realtime?: RealtimeOptions & { connections?: Partial<ConnectionLimits>; hub?: Partial<BoardHubOptions> };
 }
 
 export interface AuthOptions {
@@ -130,6 +136,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   registerSession(app, { users, sessions, cookie, allowDevUsers: devLogin, now });
   const limits = createLimiters(now, options.rateLimits);
   registerMutationLimit(app, limits.mutation);
+
+  // Tempo real: o repositório publica depois do commit, o hub entrega aos inscritos,
+  // e as rotas de membros, sessão e conta avisam pelo notifier (revogação e members.changed).
+  const registry = createConnectionRegistry(options.realtime?.connections);
+  const hub = createBoardHub(registry, options.realtime?.hub);
+  const realtime = createRealtimeNotifier(hub, app.log);
+
   registerAuthRoutes(app, {
     users,
     sessions,
@@ -143,20 +156,56 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     pending: auth.pendingLogins ?? createPendingLogins(now),
     limits,
     accounts,
+    realtime,
     now,
   });
 
-  const store = createTaskStore(options.db, now, options.taskLimits);
+  const store = createTaskStore(options.db, now, options.taskLimits, (boardId, event) => {
+    try {
+      hub.publish(boardId, event);
+    } catch (error) {
+      app.log.warn({ ws: 'publish', kind: error instanceof Error ? error.name : typeof error });
+    }
+  });
   const boards = createBoardRepository(options.db, now);
+  app.decorate(
+    'realtime',
+    registerRealtime(
+      app,
+      {
+        guard: options.guard ?? DEFAULT_GUARD_OPTIONS,
+        cookieName: cookie.name,
+        behindProxy: options.behindProxy ?? false,
+        session: { users, sessions, allowDevUsers: devLogin, now },
+        boards,
+        boardVersion: (boardId) => store.forBoard(boardId).version(),
+        registry,
+        hub,
+        limits,
+        now,
+      },
+      options.realtime,
+    ),
+  );
   registerHealthRoutes(app);
   registerInfoRoutes(app, options.info ?? { contactEmail: null, operatorName: null });
-  registerBoardRoutes(app, { boards, store, users, audit, limits });
+  registerBoardRoutes(app, { boards, store, users, audit, limits, realtime });
   registerTaskRoutes(app, { store, boards });
-  registerInviteRoutes(app, { boards, audit });
-  registerAdminRoutes(app, { users, audit, accounts, suggestions });
+  registerInviteRoutes(app, { boards, audit, realtime });
+  registerAdminRoutes(app, { users, audit, accounts, suggestions, realtime });
   registerCalendarRoutes(app, options.calendar ? options.calendar(app.log) : disabledCalendarService, now);
-  if (options.webDist) registerWebRoutes(app, options.webDist);
-  if (options.retention) registerRetention(app, { db: options.db, now, accounts, audit, suggestions });
+  if (options.webDist) registerWebRoutes(app, options.webDist, appOrigin);
+  if (options.retention) {
+    registerRetention(app, {
+      db: options.db,
+      now,
+      accounts,
+      audit,
+      suggestions,
+      onAccountDeleted: (userId, result) => realtime.accountDeleted(userId, result),
+      onMembersChanged: (boardIds) => realtime.membersChanged(boardIds),
+    });
+  }
 
   return app;
 }
