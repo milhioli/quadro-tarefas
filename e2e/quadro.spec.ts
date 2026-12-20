@@ -176,6 +176,59 @@ test('o campo Quando mostra o horário ocupado desabilitado e agenda num horári
   await expect(taskCard(boardCell(page, 0, 2), 'Dentista')).toBeVisible();
 });
 
+test(
+  'repetir em outros dias cria cópias independentes, inclusive no sábado e no domingo',
+  { tag: '@producao' },
+  async ({ page, request }) => {
+    await createTask(request, { title: 'Reunião', position: { kind: 'cell', day: 2, slot: 4 } });
+    await page.goto('/');
+    // A semana vai de segunda a domingo.
+    await expect(boardCell(page, 5, 0)).toBeVisible();
+    await expect(boardCell(page, 6, 33)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Nova tarefa' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Nova tarefa' });
+    await dialog.getByLabel('Título', { exact: true }).fill('Academia');
+    await dialog.getByLabel('Dia', { exact: true }).selectOption('0');
+    await dialog.getByLabel('Horário', { exact: true }).selectOption('4');
+
+    const repeat = dialog.getByRole('group', { name: 'Repetir também em' });
+    await expect(repeat.getByRole('checkbox')).toHaveCount(6);
+    await expect(repeat.getByRole('checkbox', { name: 'Quarta (ocupado: Reunião)' })).toBeDisabled();
+    await repeat.getByRole('checkbox', { name: 'Terça' }).check();
+    await repeat.getByRole('checkbox', { name: 'Sábado' }).check();
+    await repeat.getByRole('checkbox', { name: 'Domingo' }).check();
+    await dialog.getByRole('button', { name: 'Salvar' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(notice(page)).toContainText('Tarefa criada e repetida em Terça, Sábado e Domingo');
+    for (const day of [0, 1, 5, 6]) {
+      await expect(taskCard(boardCell(page, day, 4), 'Academia')).toBeVisible();
+    }
+    await expect(taskCard(boardCell(page, 2, 4), 'Reunião')).toBeVisible();
+
+    // Cópias independentes: uma tarefa por dia, cada uma com o próprio id.
+    const copies = (await listTasks(request)).filter((task) => task.title === 'Academia');
+    expect(copies.map((task) => [task.day, task.slot]).sort()).toEqual([
+      [0, 4],
+      [1, 4],
+      [5, 4],
+      [6, 4],
+    ]);
+    expect(new Set(copies.map((task) => task.id)).size).toBe(4);
+
+    // Apagar uma cópia não mexe nas outras.
+    await taskCard(boardCell(page, 5, 4), 'Academia').click();
+    const edit = page.getByRole('dialog', { name: 'Editar tarefa' });
+    await edit.getByRole('button', { name: 'Excluir' }).click();
+    await page.getByRole('alertdialog', { name: 'Excluir tarefa?' }).getByRole('button', { name: 'Excluir' }).click();
+    await expect(edit).toBeHidden();
+    await expect(taskCard(boardCell(page, 5, 4), 'Academia')).toHaveCount(0);
+    await expect(taskCard(boardCell(page, 6, 4), 'Academia')).toBeVisible();
+    expect((await listTasks(request)).filter((task) => task.title === 'Academia')).toHaveLength(3);
+  },
+);
+
 test('Resetar quadro devolve todas as tarefas ao deck sem apagar nenhuma', async ({ page, request }) => {
   await createTask(request, { title: 'Academia', position: { kind: 'cell', day: 0, slot: 0 } });
   await createTask(request, { title: 'Relatório', position: { kind: 'cell', day: 2, slot: 4 } });
@@ -198,7 +251,8 @@ test('a bolinha de feriado no cabeçalho do dia abre o modal com o feriado', asy
   // A data simulada é fixa, mas a rota da agenda só aceita semanas a até 1 ano da data do servidor.
   // A agenda não é o assunto deste teste, então a resposta dela é fixada aqui.
   await page.route('**/api/calendar/events**', (route) => route.fulfill({ json: { enabled: false, events: [] } }));
-  await page.goto('/?hoje=2026-11-15');
+  // Quarta-feira: a semana de 16 a 22/11 tem o feriado de 20/11 (no domingo, 15/11, a semana mostrada é a que termina).
+  await page.goto('/?hoje=2026-11-18');
 
   await boardRegion(page)
     .getByRole('button', { name: 'Feriado: Dia Nacional de Zumbi e da Consciência Negra (20/11)' })

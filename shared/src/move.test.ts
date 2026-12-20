@@ -96,7 +96,7 @@ describe('planMove', () => {
   });
 
   it('lança INVALID_TARGET para célula fora do quadro', () => {
-    expect(() => planMove([deck(1, 0)], 1, { kind: 'cell', day: 5, slot: 0 })).toThrow(MoveError);
+    expect(() => planMove([deck(1, 0)], 1, { kind: 'cell', day: 7, slot: 0 })).toThrow(MoveError);
     expect(() => planMove([deck(1, 0)], 1, { kind: 'cell', day: 0, slot: 34 })).toThrow(/Célula inválida/);
   });
 
@@ -150,7 +150,7 @@ describe('planPlacement', () => {
 
   it('id inexistente e célula fora do quadro', () => {
     expect(codeOf(() => planPlacement(state, 99, { kind: 'cell', day: 1, slot: 1 }))).toBe('NOT_FOUND');
-    expect(codeOf(() => planPlacement(state, 1, { kind: 'cell', day: 5, slot: 0 }))).toBe('INVALID_TARGET');
+    expect(codeOf(() => planPlacement(state, 1, { kind: 'cell', day: 7, slot: 0 }))).toBe('INVALID_TARGET');
   });
 });
 
@@ -189,7 +189,7 @@ describe('tarefas com duração (span)', () => {
       expect(maxSpanAt(state, 1, 33)).toBe(1);
       expect(maxSpanAt(state, 0, 1)).toBe(0);
       expect(maxSpanAt(state, 0, 0, 1)).toBe(10);
-      expect(maxSpanAt(state, 5, 0)).toBe(0);
+      expect(maxSpanAt(state, 7, 0)).toBe(0);
     });
   });
 

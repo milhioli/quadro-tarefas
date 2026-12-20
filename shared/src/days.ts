@@ -1,8 +1,11 @@
-/** Colunas do quadro: segunda (0) a sexta (4). */
-export const DAY_COUNT = 5;
+/**
+ * Colunas do quadro: segunda (0) a domingo (6). Sábado e domingo entraram
+ * depois (5 e 6), no fim, para as tarefas de segunda a sexta não mudarem de número.
+ */
+export const DAY_COUNT = 7;
 
-export const DAY_NAMES = Object.freeze(['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'] as const);
-export const DAY_SHORT_NAMES = Object.freeze(['Seg', 'Ter', 'Qua', 'Qui', 'Sex'] as const);
+export const DAY_NAMES = Object.freeze(['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'] as const);
+export const DAY_SHORT_NAMES = Object.freeze(['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'] as const);
 
 export const DAYS: readonly number[] = Object.freeze(Array.from({ length: DAY_COUNT }, (_, day) => day));
 

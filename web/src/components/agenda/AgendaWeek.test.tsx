@@ -7,8 +7,8 @@ import { eventsByDay } from '../../lib/calendarEvents';
 import { makeTask } from '../../test/fakeApi';
 import { AgendaWeek } from './AgendaWeek';
 
-// Domingo, 15/11/2026: mostra a semana de 16 a 20/11 (sexta é feriado).
-const columns = boardColumns(parseIsoDate('2026-11-15') as Date);
+// Sábado, 21/11/2026: a semana de 16 a 22/11 (sexta é feriado). O sábado é o "hoje".
+const columns = boardColumns(parseIsoDate('2026-11-21') as Date);
 const tasks = [
   makeTask({ id: 1, title: 'Academia', day: 0, slot: 4 }),
   makeTask({ id: 2, title: 'Almoço', day: 0, slot: 14 }),
@@ -25,7 +25,8 @@ describe('AgendaWeek', () => {
     ]);
     expect(within(screen.getByRole('region', { name: 'Qui 19/11' })).getByRole('button', { name: /Reunião/ })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Ter 17/11' })).getByText('Nada agendado.')).toBeInTheDocument();
-    expect(screen.getAllByRole('region')).toHaveLength(5);
+    expect(screen.getAllByRole('region')).toHaveLength(7);
+    expect(within(screen.getByRole('region', { name: 'Dom 22/11' })).getByText('Nada agendado.')).toBeInTheDocument();
   });
 
   it('tarefa de vários slots mostra a faixa inteira', () => {

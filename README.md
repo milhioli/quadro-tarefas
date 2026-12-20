@@ -7,7 +7,7 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
 - **Menu lateral:** fica fechado e abre pelo botão **Menu** do cabeçalho. Em cima, a seção **Quadros** tem um botão para cada quadro, além de "Novo grupo", "Pessoas do grupo" e os convites. Embaixo fica a conta: "Minha conta", "Contas" (admin) e "Sair". Quando há convite, o botão **Menu** mostra quantos.
 - **Cabeçalho** numa linha só: o menu, o nome do quadro aberto, o calendário e as ações.
 - **Deck** à esquerda com as tarefas ainda não agendadas. Ele pode ser **recolhido**: vira um ícone de caixa de entrada à esquerda do quadro, que ganha a largura. Soltar uma tarefa no ícone devolve a tarefa ao deck.
-- **Quadro** à direita, com colunas de segunda a sexta da semana atual e 34 linhas de 30 minutos (`05:00 – 05:30` até `21:30 – 22:00`).
+- **Quadro** à direita, com colunas de segunda a domingo da semana atual e 34 linhas de 30 minutos (`05:00 – 05:30` até `21:30 – 22:00`). No sábado e no domingo, a semana mostrada é a que termina.
 - Arraste uma tarefa do deck para uma célula, entre células ou de volta para o deck. Cada horário tem uma tarefa só.
 - Uma tarefa pode ter **duração**: uma faixa de 30 min ou várias seguidas no mesmo dia (ex.: 05:00 – 20:00).
   - Ela aparece como um cartão alto, que começa na célula do início.
@@ -16,6 +16,7 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
   - se as duas têm o mesmo tamanho, elas **trocam** de lugar;
   - se não, aparece o aviso de horário ocupado e nada muda.
 - Também dá para agendar sem arrastar: no modal da tarefa, o campo **Quando** escolhe o dia, o horário e até quando vai. Horários ocupados aparecem desabilitados.
+- Com dia e horário escolhidos, **Repetir também em** marca outros dias da semana. Ao salvar, cada dia marcado ganha uma **cópia independente** da tarefa, no mesmo horário e com a mesma duração. Um dia em que o horário já está ocupado aparece desabilitado.
 - No cabeçalho, lado a lado, aparece o calendário brasileiro: mês, "Semana N de M", hoje e o próximo feriado.
 - **Feriados** aparecem como **bolinhas** no topo e nos cabeçalhos dos dias: vermelha para feriado nacional, azul para ponto facultativo (Carnaval e Corpus Christi). Clicar numa bolinha abre o modal com os feriados.
 - **Resetar quadro** devolve todas as tarefas ao deck, sem apagar nenhuma.
@@ -87,17 +88,17 @@ npm test && npm run test:e2e      # confere que está tudo de pé
 
 Acrescente `?hoje=AAAA-MM-DD` à URL, por exemplo:
 
-- `http://127.0.0.1:5173/?hoje=2026-11-15`: a semana de 16 a 20/11, com a Consciência Negra na sexta
-- `http://127.0.0.1:5173/?hoje=2026-02-15`: a semana do Carnaval
+- `http://127.0.0.1:5173/?hoje=2026-11-18`: a semana de 16 a 22/11, com a Consciência Negra na sexta
+- `http://127.0.0.1:5173/?hoje=2026-02-18`: a semana do Carnaval
 - `http://127.0.0.1:5173/?hoje=2026-12-31`: a semana que atravessa o ano novo
 
 ## No celular
 
 Em telas de até 768 px, o quadro com arraste dá lugar a uma **agenda por toque**. Três tags trocam a visualização, e a escolha fica salva no navegador:
 
-- **Dia:** só os horários ocupados do dia escolhido nas abas Seg–Sex.
+- **Dia:** só os horários ocupados do dia escolhido nas abas Seg–Dom.
 - **Dia completo:** as 34 faixas do dia. Tocar em "+ livre" abre "Nova tarefa" já com aquele horário.
-- **Semana:** os cinco dias em lista.
+- **Semana:** os sete dias em lista.
 
 As tarefas sem horário ficam em "Sem horário", no fim. Para agendar ou mudar o horário, toque na tarefa e use o campo **Quando**.
 

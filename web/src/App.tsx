@@ -132,6 +132,7 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
     setNotice((previous) => ({ id: (previous?.id ?? 0) + 1, tone, text }));
   }, []);
   const notifyInfo = useCallback((text: string) => notify('info', text), [notify]);
+  const notifyError = useCallback((text: string) => notify('error', text), [notify]);
 
   useEffect(() => {
     if (!notice || notice.tone !== 'info') return undefined;
@@ -277,6 +278,7 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
           initialPosition={modal.initialPosition}
           onClose={closeModal}
           onNotify={notifyInfo}
+          onNotifyError={notifyError}
         />
       ) : null}
       {modal.kind === 'edit' ? (
@@ -287,6 +289,7 @@ export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedC
           tasks={tasks ?? []}
           onClose={closeModal}
           onNotify={notifyInfo}
+          onNotifyError={notifyError}
         />
       ) : null}
 

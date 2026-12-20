@@ -53,10 +53,12 @@ describe('MobileAgenda', () => {
     expect(onCreateAt).toHaveBeenCalledWith({ day: 1, slot: 0 });
   });
 
-  it('"Semana" troca as abas pela lista dos cinco dias', async () => {
+  it('"Semana" troca as abas pela lista dos sete dias', async () => {
     const { user } = renderAgenda();
     await user.click(tag('Semana'));
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Sáb 21/11' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Dom 22/11' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Qui 19/11' })).toHaveTextContent('Reunião');
     expect(screen.getByRole('region', { name: 'Sem horário (1)' })).toBeInTheDocument();
   });

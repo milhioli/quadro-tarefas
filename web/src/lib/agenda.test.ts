@@ -116,9 +116,9 @@ describe('defaultAgendaDay', () => {
     expect(defaultAgendaDay(boardColumns(d('2026-11-13')))).toBe(4);
   });
 
-  it('no fim de semana abre na segunda', () => {
-    expect(defaultAgendaDay(boardColumns(d('2026-11-15')))).toBe(0);
-    expect(defaultAgendaDay(boardColumns(d('2026-11-14')))).toBe(0);
+  it('no fim de semana abre no próprio dia (sábado 5, domingo 6)', () => {
+    expect(defaultAgendaDay(boardColumns(d('2026-11-14')))).toBe(5);
+    expect(defaultAgendaDay(boardColumns(d('2026-11-15')))).toBe(6);
   });
 });
 

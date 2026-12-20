@@ -203,6 +203,68 @@ export const MIGRATIONS: readonly string[] = Object.freeze([
   CREATE INDEX tasks_created_by ON tasks(created_by);
   CREATE INDEX board_members_invited_by ON board_members(invited_by);
   `,
+  // 5: sábado (5) e domingo (6). O SQLite não altera um CHECK, então a tabela é
+  // refeita como na migração 3: mesmos ids, quadro e autor, a sequência do
+  // AUTOINCREMENT preservada, e os mesmos índices e triggers (inclusive o
+  // tasks_created_by da migração 4). Nenhuma tarefa muda de dia: 0–4 continuam
+  // sendo segunda a sexta.
+  `
+  CREATE TABLE tasks_new (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    board_id   INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    title      TEXT    NOT NULL CHECK (length(title) BETWEEN 1 AND 120),
+    color      TEXT    NOT NULL DEFAULT 'amarelo'
+               CHECK (color IN ('amarelo','azul','verde','rosa','roxo','laranja','cinza')),
+    content    TEXT    NOT NULL CHECK (json_valid(content)),
+    day        INTEGER CHECK (day BETWEEN 0 AND 6),
+    slot       INTEGER CHECK (slot BETWEEN 0 AND 33),
+    span       INTEGER NOT NULL DEFAULT 1 CHECK (span BETWEEN 1 AND 34 AND (day IS NULL OR slot + span <= 34)),
+    deck_order INTEGER,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL,
+    CHECK ((day IS NULL AND slot IS NULL AND deck_order IS NOT NULL)
+        OR (day IS NOT NULL AND slot IS NOT NULL AND deck_order IS NULL))
+  );
+  INSERT INTO tasks_new (id, board_id, created_by, title, color, content, day, slot, span, deck_order, created_at, updated_at)
+    SELECT id, board_id, created_by, title, color, content, day, slot, span, deck_order, created_at, updated_at FROM tasks;
+  -- Mantém o "nunca reutiliza id" do AUTOINCREMENT (o DROP apaga a linha 'tasks'; o RENAME renomeia a de 'tasks_new').
+  UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'tasks'), 0))
+    WHERE name = 'tasks_new';
+  INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks_new', seq FROM sqlite_sequence
+    WHERE name = 'tasks' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'tasks_new');
+  DROP TABLE tasks;
+  ALTER TABLE tasks_new RENAME TO tasks;
+  CREATE UNIQUE INDEX tasks_cell_unique ON tasks(board_id, day, slot) WHERE day IS NOT NULL;
+  CREATE INDEX tasks_deck_order ON tasks(board_id, deck_order) WHERE deck_order IS NOT NULL;
+  CREATE INDEX tasks_board ON tasks(board_id);
+  CREATE INDEX tasks_created_by ON tasks(created_by);
+  CREATE TRIGGER tasks_no_overlap_insert BEFORE INSERT ON tasks
+  WHEN NEW.day IS NOT NULL
+  BEGIN
+    SELECT RAISE(ABORT, 'Faixa de horário sobreposta')
+    WHERE EXISTS (
+      SELECT 1 FROM tasks t
+      WHERE t.board_id = NEW.board_id AND t.day = NEW.day
+        AND t.slot < NEW.slot + NEW.span AND NEW.slot < t.slot + t.span
+    );
+  END;
+  CREATE TRIGGER tasks_no_overlap_update BEFORE UPDATE OF day, slot, span ON tasks
+  WHEN NEW.day IS NOT NULL
+  BEGIN
+    SELECT RAISE(ABORT, 'Faixa de horário sobreposta')
+    WHERE EXISTS (
+      SELECT 1 FROM tasks t
+      WHERE t.id <> NEW.id AND t.board_id = NEW.board_id AND t.day = NEW.day
+        AND t.slot < NEW.slot + NEW.span AND NEW.slot < t.slot + t.span
+    );
+  END;
+  CREATE TRIGGER tasks_board_immutable BEFORE UPDATE OF board_id ON tasks
+  WHEN NEW.board_id IS NOT OLD.board_id
+  BEGIN
+    SELECT RAISE(ABORT, 'A tarefa não muda de quadro');
+  END;
+  `,
 ]);
 
 export function schemaVersion(db: DatabaseSync): number {

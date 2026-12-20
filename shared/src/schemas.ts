@@ -18,7 +18,7 @@ export const richDocSchema = z.custom<RichDoc>((value) => validateRichDoc(value)
   error: 'Conteúdo da tarefa inválido',
 });
 
-/** Destino de uma tarefa: o deck ou uma célula (dia 0–4, horário 0–33). */
+/** Destino de uma tarefa: o deck ou uma célula (dia 0–6, horário 0–33). */
 export const moveTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('deck') }),
   z.strictObject({

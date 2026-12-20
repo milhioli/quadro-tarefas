@@ -21,10 +21,11 @@ test('as três tags trocam a visualização e a escolha continua depois de recar
   await expect(panel.getByRole('button', { name: /^Agendar em / })).toHaveCount(33);
   await expect(panel.getByRole('button', { name: `${slotLabel(4)} Academia` })).toBeVisible();
 
-  // Semana: os cinco dias em lista.
+  // Semana: os sete dias em lista, de segunda a domingo.
   await views.getByRole('button', { name: 'Semana' }).click();
   await expect(page.getByRole('heading', { name: /^Seg / })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Sex / })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Dom / })).toBeVisible();
   await expect(page.getByRole('button', { name: `${slotLabel(4)} Academia` })).toBeVisible();
 
   await page.reload();

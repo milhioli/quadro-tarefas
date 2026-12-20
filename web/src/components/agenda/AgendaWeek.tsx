@@ -14,7 +14,7 @@ export interface AgendaWeekProps {
   eventsByDay?: ReadonlyMap<number, readonly DayEvent[]>;
 }
 
-/** Visualização "Semana": os cinco dias em sequência, só com o que está agendado. */
+/** Visualização "Semana": os sete dias em sequência, só com o que está agendado. */
 export function AgendaWeek({ tasks, columns, onOpenTask, eventsByDay = EMPTY_DAY_EVENTS }: AgendaWeekProps) {
   const baseId = useId();
   return (

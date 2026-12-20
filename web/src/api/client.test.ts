@@ -8,6 +8,7 @@ import {
   UNKNOWN_MESSAGE,
   createApiClient,
   describeError,
+  errorDetail,
   type FetchLike,
 } from './client';
 
@@ -321,5 +322,18 @@ describe('describeError', () => {
     expect(describeError(new Error('stack interna'), 'Não foi possível mover a tarefa')).toBe(
       'Não foi possível mover a tarefa',
     );
+  });
+});
+
+describe('errorDetail', () => {
+  it('devolve só o detalhe da API, sem texto padrão', () => {
+    expect(errorDetail(new ApiError(409, 'CONFLICT', 'Esse horário já está ocupado'))).toBe('Esse horário já está ocupado');
+    const invalid = new ApiError(400, 'VALIDATION', 'Dados inválidos', [{ path: 'span', message: 'A tarefa não cabe até 22:00' }]);
+    expect(errorDetail(invalid)).toBe('A tarefa não cabe até 22:00');
+  });
+
+  it('erro de fora da API não vaza a mensagem interna', () => {
+    expect(errorDetail(new Error('stack interna'))).toBeNull();
+    expect(errorDetail('texto')).toBeNull();
   });
 });

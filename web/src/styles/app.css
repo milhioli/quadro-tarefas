@@ -538,7 +538,8 @@ button:focus-visible,
   /* Altura de cada linha de 30 min. O cartão de uma tarefa com duração mede span × isto. */
   --board-row-h: 46px;
   width: 100%;
-  min-width: 760px;
+  /* Coluna de horário + 7 dias de pelo menos ~110 px. Abaixo disso, o quadro rola para o lado. */
+  min-width: 900px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
@@ -916,6 +917,82 @@ select.input {
 select.input:disabled {
   background: var(--surface-muted);
   color: var(--muted);
+}
+
+/* ---------- Repetir também em (outros dias) ---------- */
+
+.repeat-days {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.repeat-days legend {
+  margin-bottom: 2px;
+  padding: 0;
+}
+
+.repeat-days__hint {
+  margin: 0 0 8px;
+}
+
+.repeat-days__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.repeat-day {
+  position: relative;
+  cursor: pointer;
+}
+
+.repeat-day__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.repeat-day__chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.repeat-day__input:checked + .repeat-day__chip {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.repeat-day__input:focus-visible + .repeat-day__chip {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.repeat-day--busy,
+.repeat-day--busy .repeat-day__input {
+  cursor: not-allowed;
+}
+
+.repeat-day--busy .repeat-day__chip {
+  border-style: dashed;
+  background: var(--surface-muted);
+  color: var(--muted);
+  text-decoration: line-through;
 }
 
 /* ---------- Seletor de cor ---------- */

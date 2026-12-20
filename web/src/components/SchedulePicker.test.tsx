@@ -110,6 +110,8 @@ describe('SchedulePicker', () => {
       'Quarta, 11/11',
       'Quinta, 12/11',
       'Sexta, 13/11 (hoje)',
+      'Sábado, 14/11',
+      'Domingo, 15/11 · Feriado',
     ]);
   });
 
@@ -172,8 +174,9 @@ describe('SchedulePicker', () => {
 
 describe('dayOptionLabel', () => {
   it('inclui hoje e o tipo de feriado em texto', () => {
-    const week = boardColumns(d('2026-11-15'));
+    const week = boardColumns(d('2026-11-18'));
     expect(dayOptionLabel(week[4] as (typeof week)[number])).toBe('Sexta, 20/11 · Feriado');
+    expect(dayOptionLabel(week[6] as (typeof week)[number])).toBe('Domingo, 22/11');
     const carnaval = boardColumns(d('2026-02-16'));
     expect(dayOptionLabel(carnaval[0] as (typeof carnaval)[number])).toBe('Segunda, 16/02 (hoje) · Ponto facultativo');
   });

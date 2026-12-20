@@ -24,7 +24,7 @@ export function clientHeaders(): Record<string, string> {
   return { 'X-Quadro-Client': '1', Origin: appOrigin() };
 }
 
-export const DAY_NAMES = Object.freeze(['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'] as const);
+export const DAY_NAMES = Object.freeze(['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'] as const);
 
 export interface ApiTask {
   id: number;

@@ -293,11 +293,14 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   };
 }
 
+/** O detalhe de um erro da API (primeiro problema de validação ou a mensagem), ou null. */
+export function errorDetail(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  return error.issues[0]?.message || error.message || null;
+}
+
 /** Mensagem para a interface: "fallback. detalhe" (primeiro problema de validação ou a mensagem da API). */
 export function describeError(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) {
-    const detail = error.issues[0]?.message ?? error.message;
-    return detail ? `${fallback}. ${detail}` : fallback;
-  }
-  return fallback;
+  const detail = errorDetail(error);
+  return detail ? `${fallback}. ${detail}` : fallback;
 }

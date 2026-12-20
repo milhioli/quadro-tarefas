@@ -3,7 +3,7 @@ import {
   addDays,
   brazilianHolidays,
   civilDate,
-  currentWorkWeek,
+  currentWeek,
   daysInMonth,
   dayOfWeek,
   easterSunday,
@@ -168,36 +168,38 @@ describe('semanas do mês', () => {
   });
 });
 
-describe('currentWorkWeek', () => {
-  const week = (iso: string) => currentWorkWeek(d(iso)).map(isoDate);
+describe('currentWeek', () => {
+  const week = (iso: string) => currentWeek(d(iso)).map(isoDate);
+  const NOV_9_TO_15 = ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13', '2026-11-14', '2026-11-15'];
 
-  it('sexta 13/11/2026 → 09 a 13/11', () => {
-    expect(week('2026-11-13')).toEqual(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']);
+  it('sexta 13/11/2026 → segunda 09 a domingo 15/11', () => {
+    expect(week('2026-11-13')).toEqual(NOV_9_TO_15);
   });
 
-  it('domingo mostra a semana que começa', () => {
-    expect(week('2026-11-15')).toEqual(['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20']);
+  it('sábado e domingo mostram a semana que termina (hoje está nela)', () => {
+    expect(week('2026-11-14')).toEqual(NOV_9_TO_15);
+    expect(week('2026-11-15')).toEqual(NOV_9_TO_15);
   });
 
-  it('sábado mostra a semana que termina', () => {
-    expect(week('2026-11-14')).toEqual(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13']);
+  it('segunda começa a semana nova', () => {
+    expect(week('2026-11-16')).toEqual(['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22']);
   });
 
-  it('quinta 31/12/2026 → 28/12 a 01/01/2027', () => {
-    expect(week('2026-12-31')).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']);
+  it('quinta 31/12/2026 → 28/12 a 03/01/2027', () => {
+    expect(week('2026-12-31')).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']);
   });
 });
 
 describe('holidaysForDates', () => {
   it('cobre semanas que atravessam o ano novo', () => {
-    const map = holidaysForDates(currentWorkWeek(d('2026-12-31')));
+    const map = holidaysForDates(currentWeek(d('2026-12-31')));
     expect(map.get('2027-01-01')?.map((h) => h.name)).toEqual(['Confraternização Universal']);
     expect(map.get('2026-12-28')).toEqual([]);
-    expect(map.size).toBe(5);
+    expect(map.size).toBe(7);
   });
 
-  it('a semana de 16 a 20/11/2026 tem a Consciência Negra na sexta', () => {
-    const map = holidaysForDates(currentWorkWeek(d('2026-11-15')));
+  it('a semana de 16 a 22/11/2026 tem a Consciência Negra na sexta', () => {
+    const map = holidaysForDates(currentWeek(d('2026-11-18')));
     expect(map.get('2026-11-20')?.map((h) => h.name)).toEqual(['Dia Nacional de Zumbi e da Consciência Negra']);
   });
 });

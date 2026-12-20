@@ -81,7 +81,7 @@ describe('restrições da tabela tasks', () => {
     ['deck e célula ao mesmo tempo', { day: 0, slot: 0, deck: 1 }],
     ['nem deck nem célula', { day: null, slot: null, deck: null }],
     ['dia sem horário', { day: 0, slot: null, deck: null }],
-    ['dia fora do intervalo', { day: 5, slot: 0, deck: null }],
+    ['dia fora do intervalo', { day: 7, slot: 0, deck: null }],
     ['horário fora do intervalo', { day: 0, slot: 34, deck: null }],
     ['cor desconhecida', { day: null, slot: null, deck: 0, color: 'red' }],
     ['título vazio', { day: null, slot: null, deck: 0, title: '' }],
@@ -261,7 +261,7 @@ describe('migração 4: bloqueio de reconvite, disabled_at e índices', () => {
     const ana = addUser(temp.db, 'ana');
     const bia = addUser(temp.db, 'bia', 'disabled');
 
-    expect(migrate(temp.db)).toBe(MIGRATIONS.length);
+    expect(migrate(temp.db, MIGRATIONS.slice(0, 4))).toBe(4);
     expect(schemaVersion(temp.db)).toBe(4);
     const disabledAt = temp.db.prepare('SELECT id, disabled_at FROM users ORDER BY id').all();
     expect(disabledAt).toEqual([
@@ -300,5 +300,69 @@ describe('migração 4: bloqueio de reconvite, disabled_at e índices', () => {
 
     temp.db.prepare('DELETE FROM users WHERE id = ?').run(ana);
     expect(temp.db.prepare('SELECT COUNT(*) AS n FROM invite_blocks').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('migração 5: sábado e domingo', () => {
+  const NOW = '2026-12-20T12:00:00.000Z';
+  const allTasks = (db: TempDb['db']) => db.prepare('SELECT * FROM tasks ORDER BY id').all();
+  const names = (db: TempDb['db'], type: 'index' | 'trigger') =>
+    (db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND tbl_name = ?').all(type, 'tasks') as Array<{ name: string }>).map(
+      (row) => row.name,
+    );
+
+  it('converte um banco v4 com dados: mesmos ids, quadro, autor e dias; o id apagado não volta', () => {
+    temp = createTempDb({ migrate: false });
+    migrate(temp.db, MIGRATIONS.slice(0, 4));
+    // Antes da migração, o banco recusa o sábado.
+    expect(() => insert(temp!.db, { day: 5, slot: 0, deck: null })).toThrow(/constraint/i);
+
+    const ana = Number(
+      temp.db
+        .prepare(
+          `INSERT INTO users (google_sub, email, display_name, username, seq, created_at, last_seen_at)
+           VALUES ('ana', 'ana@example.com', 'Ana', 'ana', 1, ?, ?)`,
+        )
+        .run(NOW, NOW).lastInsertRowid,
+    );
+    const group = Number(
+      temp.db
+        .prepare("INSERT INTO boards (name, kind, owner_user_id, created_at) VALUES ('Casa', 'group', NULL, ?)")
+        .run(NOW).lastInsertRowid,
+    );
+    insert(temp.db, { day: null, slot: null, deck: 0, title: 'Deck' });
+    insert(temp.db, { day: 4, slot: 30, deck: null, title: 'Sexta' });
+    temp.db
+      .prepare(
+        `INSERT INTO tasks (board_id, created_by, title, color, content, day, slot, span, deck_order, created_at, updated_at)
+         VALUES (?, ?, 'Do grupo', 'verde', '{"type":"doc"}', 0, 2, 3, NULL, ?, ?)`,
+      )
+      .run(group, ana, NOW, NOW);
+    const deleted = insert(temp.db, { day: null, slot: null, deck: 1, title: 'Apagada' }).lastInsertRowid;
+    temp.db.prepare('DELETE FROM tasks WHERE id = ?').run(deleted);
+    const before = allTasks(temp.db);
+
+    expect(migrate(temp.db)).toBe(5);
+    expect(schemaVersion(temp.db)).toBe(5);
+    expect(allTasks(temp.db)).toEqual(before);
+    expect(temp.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(temp.db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
+    // O id apagado (4) não é reutilizado.
+    expect(Number(insert(temp.db, { day: 5, slot: 0, deck: null }).lastInsertRowid)).toBe(5);
+    expect(names(temp.db, 'index')).toEqual(
+      expect.arrayContaining(['tasks_cell_unique', 'tasks_deck_order', 'tasks_board', 'tasks_created_by']),
+    );
+    expect(names(temp.db, 'trigger').sort()).toEqual(['tasks_board_immutable', 'tasks_no_overlap_insert', 'tasks_no_overlap_update']);
+  });
+
+  it('aceita sábado e domingo e recusa o dia 7; sobreposição e quadro fixo continuam valendo', () => {
+    temp = createTempDb();
+    expect(() => insert(temp!.db, { day: 5, slot: 0, deck: null })).not.toThrow();
+    expect(() => insert(temp!.db, { day: 6, slot: 33, deck: null })).not.toThrow();
+    expect(() => insert(temp!.db, { day: 7, slot: 0, deck: null })).toThrow(/constraint/i);
+    expect(() => insert(temp!.db, { day: 5, slot: 0, deck: null })).toThrow(/Faixa de horário sobreposta/);
+    const sunday = insert(temp.db, { day: 6, slot: 10, deck: null }).lastInsertRowid;
+    expect(() => temp!.db.prepare('UPDATE tasks SET slot = 33 WHERE id = ?').run(sunday)).toThrow(/Faixa de horário sobreposta/);
+    expect(() => temp!.db.prepare('UPDATE tasks SET board_id = 2 WHERE id = ?').run(sunday)).toThrow(/não muda de quadro/);
   });
 });

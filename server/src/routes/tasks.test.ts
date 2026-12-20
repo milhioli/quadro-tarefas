@@ -148,7 +148,7 @@ describe('position em POST e PATCH', () => {
   });
 
   it.each([
-    { kind: 'cell', day: 5, slot: 0 },
+    { kind: 'cell', day: 7, slot: 0 },
     { kind: 'cell', day: 0, slot: 1, extra: true },
     { kind: 'deck', slot: 1 },
     'deck',
@@ -219,6 +219,16 @@ describe('span (duração) em POST, PATCH e PUT position', () => {
     expect(res.statusCode).toBe(201);
   });
 
+  it('sábado (5) e domingo (6) aceitam tarefas: criar, mover e a sobreposição continua dando 409', async () => {
+    const saturday = await create('Feira', { span: 4, position: { kind: 'cell', day: 5, slot: 6 } });
+    expect(saturday).toMatchObject({ day: 5, slot: 6, span: 4 });
+    let res = await t.request('PUT', `/api/tasks/${saturday.id}/position`, { to: { kind: 'cell', day: 6, slot: 0 } });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { tasks: Task[] }).tasks.find((x) => x.id === saturday.id)).toMatchObject({ day: 6, slot: 0 });
+    res = await t.request('POST', '/api/boards/1/tasks', { title: 'Missa', position: { kind: 'cell', day: 6, slot: 2 } });
+    expect(res.statusCode).toBe(409);
+  });
+
   it('PUT position troca blocos do mesmo tamanho e dá 409 com tamanho diferente', async () => {
     const a = await create('A', { span: 2, position: { kind: 'cell', day: 0, slot: 0 } });
     const b = await create('B', { span: 2, position: { kind: 'cell', day: 2, slot: 6 } });
@@ -269,7 +279,7 @@ describe('PUT /api/tasks/:id/position', () => {
   });
 
   it.each([
-    { kind: 'cell', day: 5, slot: 0 },
+    { kind: 'cell', day: 7, slot: 0 },
     { kind: 'cell', day: 0, slot: 34 },
     { kind: 'cell', day: 0 },
     { kind: 'outro' },

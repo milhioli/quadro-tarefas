@@ -85,8 +85,21 @@ describe('position em criação e edição', () => {
     expect(createTaskSchema.parse({ title: 'a' })).toEqual({ title: 'a' });
   });
 
+  it('aceita sábado (5) e domingo (6)', () => {
+    expect(createTaskSchema.parse({ title: 'a', position: { kind: 'cell', day: 6, slot: 0 } }).position).toEqual({
+      kind: 'cell',
+      day: 6,
+      slot: 0,
+    });
+    expect(updateTaskSchema.parse({ position: { kind: 'cell', day: 5, slot: 33 } }).position).toEqual({
+      kind: 'cell',
+      day: 5,
+      slot: 33,
+    });
+  });
+
   it.each([
-    { kind: 'cell', day: 5, slot: 0 },
+    { kind: 'cell', day: 7, slot: 0 },
     { kind: 'cell', day: 0, slot: 34 },
     { kind: 'cell', day: 0.5, slot: 0 },
     { kind: 'cell', day: 1 },
@@ -198,7 +211,7 @@ describe('moveBodySchema', () => {
   });
 
   it.each([
-    { to: { kind: 'cell', day: 5, slot: 0 } },
+    { to: { kind: 'cell', day: 7, slot: 0 } },
     { to: { kind: 'cell', day: 0, slot: 34 } },
     { to: { kind: 'cell', day: -1, slot: 0 } },
     { to: { kind: 'cell', day: 1.5, slot: 0 } },

@@ -47,10 +47,10 @@ const codeOf = (promise: Promise<unknown>) =>
   );
 
 describe('weekRange', () => {
-  it('segunda 00:00 até sábado 00:00, no fuso local', () => {
+  it('segunda 00:00 até a segunda seguinte 00:00 (com sábado e domingo), no fuso local', () => {
     const range = weekRange(MONDAY);
     expect([range.start.getFullYear(), range.start.getMonth(), range.start.getDate(), range.start.getHours()]).toEqual([2026, 10, 16, 0]);
-    expect([range.end.getDate(), range.end.getDay()]).toEqual([21, 6]);
+    expect([range.end.getDate(), range.end.getDay(), range.end.getHours()]).toEqual([23, 1, 0]);
   });
 });
 

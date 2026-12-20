@@ -6,24 +6,34 @@ import { boardColumns, boardLayout, cellKey, deckTasks, isOnBoard } from './boar
 const d = (iso: string) => parseIsoDate(iso) as Date;
 
 describe('boardColumns', () => {
-  it('segunda a sexta da semana de hoje, marcando hoje', () => {
+  it('segunda a domingo da semana de hoje, marcando hoje', () => {
     const columns = boardColumns(d('2026-11-13'));
-    expect(columns.map((c) => c.label)).toEqual(['Seg 09/11', 'Ter 10/11', 'Qua 11/11', 'Qui 12/11', 'Sex 13/11']);
-    expect(columns.map((c) => c.day)).toEqual([0, 1, 2, 3, 4]);
-    expect(columns.map((c) => c.isToday)).toEqual([false, false, false, false, true]);
+    expect(columns.map((c) => c.label)).toEqual([
+      'Seg 09/11',
+      'Ter 10/11',
+      'Qua 11/11',
+      'Qui 12/11',
+      'Sex 13/11',
+      'Sáb 14/11',
+      'Dom 15/11',
+    ]);
+    expect(columns.map((c) => c.day)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(columns.map((c) => c.isToday)).toEqual([false, false, false, false, true, false, false]);
   });
 
-  it('no domingo mostra a semana seguinte, sem dia marcado como hoje', () => {
+  it('no domingo mostra a semana que termina, com o domingo marcado como hoje e o feriado na coluna dele', () => {
     const columns = boardColumns(d('2026-11-15'));
     expect(columns.map((c) => isoDate(c.date))).toEqual([
-      '2026-11-16',
-      '2026-11-17',
-      '2026-11-18',
-      '2026-11-19',
-      '2026-11-20',
+      '2026-11-09',
+      '2026-11-10',
+      '2026-11-11',
+      '2026-11-12',
+      '2026-11-13',
+      '2026-11-14',
+      '2026-11-15',
     ]);
-    expect(columns.some((c) => c.isToday)).toBe(false);
-    expect(columns[4]?.holidays.map((h) => h.name)).toEqual(['Dia Nacional de Zumbi e da Consciência Negra']);
+    expect(columns.map((c) => c.isToday)).toEqual([false, false, false, false, false, false, true]);
+    expect(columns[6]?.holidays.map((h) => h.name)).toEqual(['Proclamação da República']);
   });
 
   it('traz os feriados de cada coluna', () => {

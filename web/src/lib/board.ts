@@ -1,8 +1,8 @@
 import { maxSpanAt, type Task } from '@quadro/shared';
-import { currentWorkWeek, formatDayHeader, holidaysForDates, isoDate, sameDate, type Holiday } from './calendar';
+import { currentWeek, formatDayHeader, holidaysForDates, isoDate, sameDate, type Holiday } from './calendar';
 
 export interface BoardColumn {
-  /** 0 = segunda … 4 = sexta (mesma numeração do banco). */
+  /** 0 = segunda … 4 = sexta, 5 = sábado, 6 = domingo (mesma numeração do banco). */
   day: number;
   date: Date;
   /** "Seg 09/11". */
@@ -11,9 +11,9 @@ export interface BoardColumn {
   holidays: Holiday[];
 }
 
-/** Colunas do quadro para a semana útil que contém `today`. */
+/** Colunas do quadro para a semana (segunda a domingo) que contém `today`. */
 export function boardColumns(today: Date): BoardColumn[] {
-  const dates = currentWorkWeek(today);
+  const dates = currentWeek(today);
   const holidays = holidaysForDates(dates);
   return dates.map((date, day) => ({
     day,

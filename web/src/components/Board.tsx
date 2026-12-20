@@ -18,7 +18,7 @@ export interface BoardProps {
 }
 
 /**
- * Quadro da semana: colunas segunda a sexta, linhas de 30 min (05:00 – 22:00).
+ * Quadro da semana: colunas segunda a domingo, linhas de 30 min (05:00 – 22:00).
  * Uma tarefa de vários slots é desenhada na célula de início, com a altura da faixa.
  */
 export function Board({ columns, layout, onOpenTask, onResizeTask, eventsByDay = EMPTY_DAY_EVENTS }: BoardProps) {
@@ -26,7 +26,7 @@ export function Board({ columns, layout, onOpenTask, onResizeTask, eventsByDay =
     <section className="board" aria-label="Quadro da semana">
       <div className="board__scroll">
         <table className="board__table">
-          <caption className="visually-hidden">Quadro semanal de segunda a sexta, das 05:00 às 22:00</caption>
+          <caption className="visually-hidden">Quadro semanal de segunda a domingo, das 05:00 às 22:00</caption>
           <thead>
             <tr>
               <th scope="col" className="board__corner">

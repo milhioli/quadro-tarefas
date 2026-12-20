@@ -105,12 +105,12 @@ export function weeksInMonth(year: number, month: number): number {
 }
 
 /**
- * Segunda a sexta da semana (domingo a sábado) que contém `date`.
- * No domingo mostra a semana que começa; no sábado, a que termina.
+ * Segunda a domingo da semana que contém `date` (as colunas do quadro).
+ * No sábado e no domingo, mostra a semana que termina, com o dia de hoje nela.
  */
-export function currentWorkWeek(date: Date): Date[] {
-  const sunday = addDays(date, -dayOfWeek(date));
-  return [1, 2, 3, 4, 5].map((offset) => addDays(sunday, offset));
+export function currentWeek(date: Date): Date[] {
+  const monday = addDays(date, -((dayOfWeek(date) + 6) % 7));
+  return [0, 1, 2, 3, 4, 5, 6].map((offset) => addDays(monday, offset));
 }
 
 /** Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano). */

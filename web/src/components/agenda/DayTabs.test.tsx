@@ -22,10 +22,18 @@ function Harness({ todayIso = '2026-11-17', initial = 1 }: { todayIso?: string; 
 }
 
 describe('DayTabs', () => {
-  it('cinco abas, com a selecionada e a marca de hoje', () => {
+  it('sete abas (segunda a domingo), com a selecionada e a marca de hoje', () => {
     render(<Harness />);
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Seg 16/11', 'Ter 17/11 hoje', 'Qua 18/11', 'Qui 19/11', 'Sex 20/11, 1 feriado']);
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      'Seg 16/11',
+      'Ter 17/11 hoje',
+      'Qua 18/11',
+      'Qui 19/11',
+      'Sex 20/11, 1 feriado',
+      'Sáb 21/11',
+      'Dom 22/11',
+    ]);
     expect(screen.getByRole('tab', { name: 'Ter 17/11 hoje' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Seg 16/11' })).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByRole('tabpanel', { name: 'Ter 17/11 hoje' })).toHaveTextContent('dia 1');
@@ -54,11 +62,11 @@ describe('DayTabs', () => {
     expect(screen.getByRole('tabpanel')).toHaveTextContent('dia 2');
 
     await user.keyboard('{End}');
-    expect(screen.getByRole('tab', { name: /Sex 20\/11/ })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Dom 22/11' })).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('tab', { name: 'Seg 16/11' })).toHaveFocus();
     await user.keyboard('{ArrowLeft}');
-    expect(screen.getByRole('tab', { name: /Sex 20\/11/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Dom 22/11' })).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{Home}');
     expect(screen.getByRole('tabpanel')).toHaveTextContent('dia 0');
   });
@@ -76,7 +84,7 @@ describe('DayTabs', () => {
   });
 
   it('a bolinha de feriado na aba é só visual', () => {
-    const { container } = render(<Harness todayIso="2026-11-15" initial={4} />);
+    const { container } = render(<Harness todayIso="2026-11-18" initial={4} />);
     expect(container.querySelector('.day-tab .holiday-dot--feriado')).not.toBeNull();
     expect(screen.queryByRole('button', { name: /Feriado:/ })).not.toBeInTheDocument();
   });

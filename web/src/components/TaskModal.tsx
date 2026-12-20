@@ -5,6 +5,7 @@ import {
   isRichDoc,
   titleSchema,
   validateRichDoc,
+  type CreateTaskInput,
   type MoveTarget,
   type RichDoc,
   type Task,
@@ -12,12 +13,14 @@ import {
   type UpdateTaskInput,
 } from '@quadro/shared';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { describeError } from '../api/client';
+import { describeError, errorDetail } from '../api/client';
 import { useCreateTask, useDeleteTask, useUpdateTask } from '../api/queries';
 import type { BoardColumn } from '../lib/board';
+import { freeRepeatDays, repeatChoices, repeatNotice, type RepeatOutcome } from '../lib/repeat';
 import { ColorPicker } from './ColorPicker';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Modal } from './Modal';
+import { RepeatDays } from './RepeatDays';
 import { SchedulePicker, type ScheduleValue } from './SchedulePicker';
 import { TaskEditor } from './editor/TaskEditor';
 
@@ -33,6 +36,8 @@ export interface TaskModalProps {
   onClose: () => void;
   /** Mensagem de sucesso para o aviso do App. */
   onNotify?: (message: string) => void;
+  /** Mensagem de erro para o aviso do App (ex.: uma cópia da repetição que não coube). */
+  onNotifyError?: (message: string) => void;
 }
 
 interface Draft {
@@ -62,13 +67,15 @@ function toTarget(position: ScheduleValue): MoveTarget {
     : { kind: 'cell', day: position.day, slot: position.slot };
 }
 
-export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNotify }: TaskModalProps) {
+export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNotify, onNotifyError }: TaskModalProps) {
   const [initial] = useState(() => initialDraft(task, initialPosition));
   const [initialContentJson] = useState(() => JSON.stringify(initial.content));
   const [title, setTitle] = useState(initial.title);
   const [color, setColor] = useState<TaskColor>(initial.color);
   const [content, setContent] = useState<RichDoc>(initial.content);
   const [position, setPosition] = useState<ScheduleValue>(initial.position);
+  const [repeatDays, setRepeatDays] = useState<number[]>([]);
+  const [repeating, setRepeating] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -81,16 +88,31 @@ export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNo
   const detailsLabelId = useId();
 
   const createTask = useCreateTask();
+  const copyTask = useCreateTask();
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
-  const saving = createTask.isPending || updateTask.isPending;
+  const saving = createTask.isPending || updateTask.isPending || repeating;
   const deleting = deleteTask.isPending;
   const busy = saving || deleting;
+
+  // Repetir só existe com dia e horário escolhidos; a faixa pode ter mudado depois da marcação.
+  const scheduled = position.day !== null && position.slot !== null;
+  const choices =
+    position.day !== null && position.slot !== null
+      ? repeatChoices(columns, tasks, position.day, position.slot, position.span, task?.id)
+      : [];
+  const copyDays = freeRepeatDays(choices, repeatDays);
 
   const contentChanged = JSON.stringify(content) !== initialContentJson;
   const positionChanged = position.day !== initial.position.day || position.slot !== initial.position.slot;
   const spanChanged = position.span !== initial.position.span;
-  const dirty = title !== initial.title || color !== initial.color || contentChanged || positionChanged || spanChanged;
+  const dirty =
+    title !== initial.title ||
+    color !== initial.color ||
+    contentChanged ||
+    positionChanged ||
+    spanChanged ||
+    copyDays.length > 0;
 
   function requestClose(): void {
     if (busy) return;
@@ -120,22 +142,48 @@ export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNo
       return;
     }
 
+    const base: Omit<CreateTaskInput, 'position'> = {
+      title: parsedTitle.data,
+      color,
+      content,
+      // Só manda o que difere do padrão (span 1, deck).
+      ...(position.span > 1 ? { span: position.span } : {}),
+    };
+
+    /**
+     * Depois da própria tarefa, cria as cópias da repetição, uma de cada vez
+     * (cada uma é uma tarefa independente). Uma cópia que falha não desfaz a
+     * tarefa nem as outras cópias: o aviso diz em que dias não deu.
+     */
+    async function finish(outcomeBase: 'criada' | 'salva' | null): Promise<void> {
+      if (copyDays.length === 0 || position.slot === null) {
+        onNotify?.(outcomeBase === 'salva' ? 'Tarefa salva' : 'Tarefa criada');
+        onClose();
+        return;
+      }
+      const slot = position.slot;
+      setRepeating(true);
+      const outcome: RepeatOutcome = { done: [], failed: [] };
+      for (const day of copyDays) {
+        try {
+          await copyTask.mutateAsync({ ...base, position: { kind: 'cell', day, slot } });
+          outcome.done.push(day);
+        } catch (error) {
+          outcome.failed.push({ day, message: errorDetail(error) });
+        }
+      }
+      const notice = repeatNotice(outcomeBase, outcome);
+      if (notice.tone === 'error') onNotifyError?.(notice.text);
+      else onNotify?.(notice.text);
+      onClose();
+    }
+
     if (!task) {
       const target = toTarget(position);
       createTask.mutate(
+        { ...base, ...(target.kind === 'cell' ? { position: target } : {}) },
         {
-          title: parsedTitle.data,
-          color,
-          content,
-          // Só manda o que difere do padrão (span 1, deck).
-          ...(position.span > 1 ? { span: position.span } : {}),
-          ...(target.kind === 'cell' ? { position: target } : {}),
-        },
-        {
-          onSuccess: () => {
-            onNotify?.('Tarefa criada');
-            onClose();
-          },
+          onSuccess: () => void finish('criada'),
           onError: (error) => setFormError(describeError(error, 'Não foi possível criar a tarefa')),
         },
       );
@@ -150,16 +198,14 @@ export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNo
     if (spanChanged) patch.span = position.span;
     if (positionChanged) patch.position = toTarget(position);
     if (Object.keys(patch).length === 0) {
-      onClose();
+      if (copyDays.length > 0) void finish(null);
+      else onClose();
       return;
     }
     updateTask.mutate(
       { id: task.id, patch },
       {
-        onSuccess: () => {
-          onNotify?.('Tarefa salva');
-          onClose();
-        },
+        onSuccess: () => void finish('salva'),
         onError: (error) => setFormError(describeError(error, 'Não foi possível salvar a tarefa')),
       },
     );
@@ -203,7 +249,7 @@ export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNo
               Cancelar
             </button>
             <button type="submit" form={formId} className="button button--primary" disabled={busy}>
-              {saving ? 'Salvando…' : 'Salvar'}
+              {repeating ? 'Repetindo…' : saving ? 'Salvando…' : 'Salvar'}
             </button>
           </>
         }
@@ -246,6 +292,8 @@ export function TaskModal({ task, columns, tasks, initialPosition, onClose, onNo
               if (scheduleError) setScheduleError(null);
             }}
           />
+
+          {scheduled ? <RepeatDays choices={choices} value={repeatDays} onChange={setRepeatDays} /> : null}
 
           <ColorPicker value={color} onChange={setColor} />
 

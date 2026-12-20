@@ -21,15 +21,16 @@ function renderBoard(todayIso: string, tasks = [makeTask({ id: 1, title: 'Reuni�
 }
 
 describe('Board', () => {
-  it('tem as colunas de segunda a sexta da semana e 34 linhas de horário', () => {
+  it('tem as colunas de segunda a domingo da semana e 34 linhas de horário', () => {
     renderBoard('2026-11-13');
     const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);
-    expect(headers).toEqual(['Horário', 'Seg 09/11', 'Ter 10/11', 'Qua 11/11', 'Qui 12/11', 'Sex 13/11']);
+    expect(headers).toEqual(['Horário', 'Seg 09/11', 'Ter 10/11', 'Qua 11/11', 'Qui 12/11', 'Sex 13/11', 'Sáb 14/11', 'Dom 15/11']);
     const rowHeaders = screen.getAllByRole('rowheader');
     expect(rowHeaders).toHaveLength(34);
     expect(rowHeaders[0]).toHaveTextContent('05:00 – 05:30');
     expect(rowHeaders[33]).toHaveTextContent('21:30 – 22:00');
-    expect(screen.getAllByRole('cell')).toHaveLength(34 * 5);
+    expect(screen.getAllByRole('cell')).toHaveLength(34 * 7);
+    expect(screen.getByRole('cell', { name: 'Domingo 15/11, 21:30 – 22:00' })).toBeInTheDocument();
   });
 
   it('marca a coluna de hoje com aria-current="date"', () => {
@@ -46,8 +47,15 @@ describe('Board', () => {
     expect(onOpenTask).toHaveBeenCalledWith(1);
   });
 
-  it('feriado vira uma bolinha no cabeçalho que abre o modal (Consciência Negra em 20/11/2026)', async () => {
+  it('no domingo, a coluna de domingo é a de hoje e mostra o feriado dela (Proclamação, 15/11/2026)', () => {
     renderBoard('2026-11-15', []);
+    const sunday = screen.getByRole('columnheader', { name: /Dom 15\/11/ });
+    expect(sunday).toHaveAttribute('aria-current', 'date');
+    expect(within(sunday).getByRole('button', { name: 'Feriado: Proclamação da República (15/11)' })).toBeInTheDocument();
+  });
+
+  it('feriado vira uma bolinha no cabeçalho que abre o modal (Consciência Negra em 20/11/2026)', async () => {
+    renderBoard('2026-11-18', []);
     const friday = screen.getByRole('columnheader', { name: /Sex 20\/11/ });
     expect(friday.textContent).toBe('Sex 20/11');
     const dot = within(friday).getByRole('button', { name: 'Feriado: Dia Nacional de Zumbi e da Consciência Negra (20/11)' });
@@ -58,7 +66,7 @@ describe('Board', () => {
   });
 
   it('ponto facultativo tem bolinha própria (Carnaval 2026)', () => {
-    renderBoard('2026-02-15', []);
+    renderBoard('2026-02-18', []); // quarta de cinzas: semana de 16 a 22/02
     const dots = screen.getAllByRole('button', { name: /^Ponto facultativo: Carnaval/ });
     expect(dots).toHaveLength(2);
     expect(dots[0]).toHaveClass('holiday-dot--facultativo');
@@ -93,8 +101,8 @@ describe('Board', () => {
     expect(covered).toHaveClass('is-covered');
     expect(covered).toBeEmptyDOMElement();
     expect(screen.getByRole('cell', { name: 'Segunda 09/11, 20:00 – 20:30' })).not.toHaveClass('is-covered');
-    // Todas as 170 células continuam lá (e aceitando soltar).
-    expect(screen.getAllByRole('cell')).toHaveLength(34 * 5);
+    // Todas as 238 células continuam lá (e aceitando soltar).
+    expect(screen.getAllByRole('cell')).toHaveLength(34 * 7);
   });
 
   it('com onResizeTask os cartões do quadro ganham a borda', () => {
@@ -113,7 +121,7 @@ describe('Board', () => {
   });
 
   it('dia sem feriado não tem bolinha', () => {
-    renderBoard('2026-11-13');
+    renderBoard('2026-11-25'); // semana de 23 a 29/11, sem feriado
     expect(screen.queryByRole('button', { name: /^Feriado:/ })).not.toBeInTheDocument();
   });
 });

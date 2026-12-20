@@ -18,7 +18,7 @@ export interface DayTabsProps {
   eventsByDay?: ReadonlyMap<number, readonly DayEvent[]>;
 }
 
-/** Abas Seg–Sex (padrão de abas: ← → Home End trocam o dia). */
+/** Abas Seg–Dom (padrão de abas: ← → Home End trocam o dia). */
 export function DayTabs({ columns, selected, onSelect, panelId, idPrefix, eventsByDay = EMPTY_DAY_EVENTS }: DayTabsProps) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
 

@@ -36,10 +36,10 @@ export const disabledCalendarService: CalendarService = Object.freeze({
   },
 });
 
-/** Segunda (AAAA-MM-DD) → [segunda 00:00, sábado 00:00) no fuso local do servidor. */
+/** Segunda (AAAA-MM-DD) → [segunda 00:00, segunda seguinte 00:00) no fuso local do servidor: a semana inteira, com sábado e domingo. */
 export function weekRange(mondayIso: string): WeekRange {
   const [year, month, day] = mondayIso.split('-').map(Number) as [number, number, number];
-  return { start: new Date(year, month - 1, day), end: new Date(year, month - 1, day + 5) };
+  return { start: new Date(year, month - 1, day), end: new Date(year, month - 1, day + 7) };
 }
 
 export interface CalendarServiceOptions {

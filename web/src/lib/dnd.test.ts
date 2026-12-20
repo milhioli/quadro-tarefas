@@ -40,10 +40,11 @@ describe('ids de destino', () => {
     expect(cellDropId(4, 33)).toBe('cell:4:33');
     expect(parseDropId(cellDropId(4, 33))).toEqual({ kind: 'cell', day: 4, slot: 33 });
     expect(parseDropId('cell:0:0')).toEqual({ kind: 'cell', day: 0, slot: 0 });
+    expect(parseDropId('cell:6:33')).toEqual({ kind: 'cell', day: 6, slot: 33 });
   });
 
   it('rejeita células fora do quadro e ids desconhecidos', () => {
-    for (const id of ['cell:5:0', 'cell:0:34', 'cell:-1:0', 'cell:a:b', 'cell:0', 'task:1', '', 7, null, undefined]) {
+    for (const id of ['cell:7:0', 'cell:0:34', 'cell:-1:0', 'cell:a:b', 'cell:0', 'task:1', '', 7, null, undefined]) {
       expect(parseDropId(id)).toBeNull();
     }
   });
