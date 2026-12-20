@@ -1,12 +1,18 @@
 import {
+  boardButton,
   boardCell,
   boardRegion,
+  boardTitle,
+  clientHeaders,
   createTask,
   deckRegion,
   dragTo,
   expect,
   listTasks,
+  menuButton,
   notice,
+  openMenu,
+  sidebar,
   taskCard,
   test,
 } from './fixtures';
@@ -80,6 +86,75 @@ test(
     const tasks = await listTasks(request);
     expect(tasks.find((t) => t.title === 'Academia')).toMatchObject({ day: 1, slot: 2 });
     expect(tasks.find((t) => t.title === 'Reunião')).toMatchObject({ day: null, slot: null });
+  },
+);
+
+test(
+  'o menu lateral começa fechado, troca de quadro e fecha com Escape; o cabeçalho fica numa linha só',
+  { tag: '@producao' },
+  async ({ page, request }) => {
+    const created = await request.post('/api/boards', { headers: clientHeaders(), data: { name: 'Casa' } });
+    expect(created.status()).toBe(201);
+    const groupId = ((await created.json()) as { id: number }).id;
+    await createTask(request, { title: 'Lavar louça' }, groupId);
+
+    await page.goto('/');
+    await expect(boardTitle(page)).toHaveText('Meu quadro');
+    await expect(sidebar(page)).toBeHidden();
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
+    // Sem o título fixo, e com o calendário lado a lado: o cabeçalho é uma linha baixa.
+    await expect(page.getByText('Quadro de tarefas', { exact: true })).toHaveCount(0);
+    const header = await page.getByRole('banner').boundingBox();
+    expect(header?.height ?? 0).toBeLessThan(72);
+
+    const menu = await openMenu(page);
+    await expect(boardButton(page, 'Meu quadro')).toBeFocused();
+    await expect(boardButton(page, 'Meu quadro')).toHaveAttribute('aria-current', 'true');
+    await expect(menu.getByRole('button', { name: 'Minha conta' })).toBeVisible();
+    await boardButton(page, 'Casa').click();
+
+    await expect(sidebar(page)).toBeHidden();
+    await expect(boardTitle(page)).toHaveText('Casa');
+    await expect(taskCard(deckRegion(page), 'Lavar louça')).toBeVisible();
+    await expect(menuButton(page)).toBeFocused();
+
+    await openMenu(page);
+    await page.keyboard.press('Escape');
+    await expect(sidebar(page)).toBeHidden();
+    await expect(menuButton(page)).toBeFocused();
+  },
+);
+
+test(
+  'recolher o deck: vira um ícone à esquerda, o quadro ganha largura e soltar no ícone devolve a tarefa ao deck',
+  { tag: '@producao' },
+  async ({ page, request }) => {
+    await createTask(request, { title: 'Ler', position: { kind: 'cell', day: 0, slot: 2 } });
+    await page.goto('/');
+    await expect(taskCard(boardCell(page, 0, 2), 'Ler')).toBeVisible();
+    const before = await boardRegion(page).boundingBox();
+
+    await page.getByRole('button', { name: 'Recolher tarefas' }).click();
+    await expect(deckRegion(page)).toHaveCount(0);
+    const inbox = page.getByRole('button', { name: 'Mostrar tarefas (0)' });
+    await expect(inbox).toBeFocused();
+    const after = await boardRegion(page).boundingBox();
+    expect((after?.width ?? 0) - (before?.width ?? 0)).toBeGreaterThan(200);
+    // Um quadradinho, à esquerda do quadro.
+    const icon = await inbox.boundingBox();
+    expect(icon?.width ?? 999).toBeLessThanOrEqual(48);
+    expect((icon?.x ?? 0) + (icon?.width ?? 0)).toBeLessThan(after?.x ?? 0);
+
+    // O ícone continua sendo o deck no arraste.
+    await dragTo(page, taskCard(boardCell(page, 0, 2), 'Ler'), inbox);
+    const withOne = page.getByRole('button', { name: 'Mostrar tarefas (1)' });
+    await expect(withOne).toBeVisible();
+    await expect(boardCell(page, 0, 2)).toBeEmpty();
+    expect((await listTasks(request)).find((t) => t.title === 'Ler')).toMatchObject({ day: null, slot: null });
+
+    await withOne.click();
+    await expect(taskCard(deckRegion(page), 'Ler')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Recolher tarefas' })).toBeFocused();
   },
 );
 

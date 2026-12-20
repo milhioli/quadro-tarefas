@@ -28,24 +28,29 @@ function infoNotice(): HTMLElement {
 }
 
 describe('App', () => {
-  it('mostra a barra e o rodapé recebidos do Shell', async () => {
-    renderWithProviders(<App clock={clock} toolbar={<nav>Barra</nav>} footer={<footer>Rodapé</footer>} />, {
-      api: createFakeApi(),
-    });
-    expect(screen.getByText('Barra')).toBeInTheDocument();
+  it('põe no começo do cabeçalho o que o Shell manda, e o rodapé no fim', async () => {
+    renderWithProviders(
+      <App clock={clock} headerLead={<button type="button">Menu</button>} footer={<footer>Rodapé</footer>} />,
+      { api: createFakeApi() },
+    );
+    const header = screen.getByRole('banner');
+    const buttons = within(header).getAllByRole('button');
+    expect(buttons[0]).toHaveAccessibleName('Menu');
+    expect(within(header).getByRole('button', { name: 'Nova tarefa' })).toBeInTheDocument();
     expect(screen.getByRole('contentinfo')).toHaveTextContent('Rodapé');
     await screen.findByRole('region', { name: 'Tarefas (0)' });
   });
 
-  it('carrega e mostra deck, quadro e calendário', async () => {
+  it('carrega e mostra deck, quadro e calendário (sem o título fixo "Quadro de tarefas")', async () => {
     setup();
     expect(screen.getByRole('status')).toHaveTextContent('Carregando tarefas…');
 
     const deck = await screen.findByRole('region', { name: 'Tarefas (1)' });
     expect(within(deck).getByRole('button', { name: /No deck/ })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'Quadro de tarefas' })).toBeInTheDocument();
-    expect(screen.getByText('Novembro de 2026 · Semana 2 de 5')).toBeInTheDocument();
-    expect(screen.getByText('Hoje: sexta-feira, 13/11')).toBeInTheDocument();
+    expect(screen.queryByText('Quadro de tarefas')).not.toBeInTheDocument();
+    const header = screen.getByRole('banner');
+    expect(within(header).getByText('Novembro de 2026 · Semana 2 de 5')).toBeInTheDocument();
+    expect(within(header).getByText('Hoje: sexta-feira, 13/11')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Sex 13/11' })).toHaveAttribute('aria-current', 'date');
 
     const cell = screen.getByRole('cell', { name: 'Sexta 13/11, 05:00 – 05:30' });
@@ -129,6 +134,51 @@ describe('App', () => {
     await waitFor(() => expect(within(cell).queryByRole('button')).toBeNull());
     expect(infoNotice()).toHaveTextContent('Tarefa excluída');
     expect(resetButton()).toBeDisabled();
+  });
+});
+
+describe('App — deck recolhido', () => {
+  const quadroCell = () => screen.getByRole('cell', { name: 'Sexta 13/11, 05:00 – 05:30' });
+
+  it('recolher troca o deck pelo ícone "Mostrar tarefas (n)", e o quadro continua igual', async () => {
+    const { user } = setup();
+    await screen.findByRole('region', { name: 'Tarefas (1)' });
+    await user.click(screen.getByRole('button', { name: 'Recolher tarefas' }));
+
+    expect(screen.queryByRole('region', { name: /^Tarefas/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mostrar tarefas (1)' })).toBeInTheDocument();
+    expect(within(quadroCell()).getByRole('button', { name: /No quadro/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mostrar tarefas (1)' }));
+    expect(within(screen.getByRole('region', { name: 'Tarefas (1)' })).getByRole('button', { name: /No deck/ })).toBeInTheDocument();
+  });
+
+  it('recolhido, o número do ícone acompanha o deck (ex.: depois do reset)', async () => {
+    const { user } = setup();
+    await screen.findByRole('region', { name: 'Tarefas (1)' });
+    await user.click(screen.getByRole('button', { name: 'Recolher tarefas' }));
+    await user.click(resetButton());
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Resetar' }));
+    expect(await screen.findByRole('button', { name: 'Mostrar tarefas (2)' })).toBeInTheDocument();
+  });
+
+  it('quando o Shell guarda o estado, o App só avisa o pedido de abrir', async () => {
+    const changes: boolean[] = [];
+    const { user } = renderWithProviders(
+      <App clock={clock} deckCollapsed onDeckCollapsedChange={(next) => changes.push(next)} />,
+      { api: createFakeApi([makeTask({ id: 1, title: 'No deck' })]) },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Mostrar tarefas (1)' }));
+    expect(changes).toEqual([false]);
+    expect(screen.getByRole('button', { name: 'Mostrar tarefas (1)' })).toBeInTheDocument();
+  });
+
+  it('no celular não há deck para recolher (a agenda tem o "Sem horário")', async () => {
+    setViewport('mobile');
+    setup();
+    await screen.findByRole('group', { name: 'Visualização' });
+    expect(screen.queryByRole('button', { name: 'Recolher tarefas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Mostrar tarefas/ })).not.toBeInTheDocument();
   });
 });
 

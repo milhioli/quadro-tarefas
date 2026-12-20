@@ -202,7 +202,41 @@
 >   - **Commit e push (19/12):** a pedido do usuário, com o backup e o reinício aprovados.
 >   - **Versão de casa concluída e validada (19/12).** O teste humano de `docs/casa.md` passou nos 8 itens. Os itens 2 a 6 foram informados pelo usuário em conjunto, e os itens 1, 7 e 8 foram conferidos pelo agente.
 >   - **Próximo passo:** a Fase 3 (tempo real e presença), na ordem do roteiro, começando pelo plano próprio dela. A publicação em VPS (2b) espera haver servidor e domínio, com as pendências da 2b listadas acima.
+>   - **Fase 3 dividida (19/12/2026), por decisão do usuário:**
+>     - **3a, sincronização:** o que uma pessoa faz aparece para a outra sem recarregar, com WebSocket, eventos com `version`, reconexão com GET, revogação na hora (B4) e a animação FLIP no celular.
+>     - **3b, presença:** o cursor do outro, o fantasma do arraste e quem está online (R7).
+>     - Cada parte tem plano, E2E e teste humano próprios. A ordem é 3a e depois 3b.
+>   - **Agentes recriados (19/12):** a pedido do usuário, o `test-runner`, o `e2e-validator` e o `cybersecurity-reviewer` foram escritos de novo em `~/.claude/agents` neste Mac, a partir do CLAUDE.md. As checagens estáticas do `test-runner` foram ensaiadas no código atual sem falso positivo. Os hooks ainda faltam.
+>   - **Próximo passo (Fase 3):** o usuário revisa os agentes, e então vem o plano da 3a, com a revisão do `cybersecurity-reviewer`, guardado em `docs/fase-3a.md`.
 >   - **Como atualizar a versão de casa depois de cada fase:** backup manual, `git checkout --detach main`, `npm ci` e `npm run build` no `~/.quadro/app`, e depois `launchctl kickstart -k` (ver `docs/casa.md`).
+> - **Interface: menu lateral e deck recolhível (19/12/2026), a pedido do usuário, antes da Fase 3.** Só o web mudou: nada de servidor, API, dependência nova ou `localStorage` novo.
+>   - **Pedido do usuário:**
+>     - um menu lateral fechado por padrão;
+>     - os quadros deixam de ser um `<select>` e viram botões numa seção "Quadros";
+>     - a conta vai para o pé do menu;
+>     - o cabeçalho fica com as informações do calendário lado a lado, sem o texto "Quadro de tarefas";
+>     - o deck pode ser recolhido e vira um ícone quadrado, de cantos arredondados, de caixa de entrada. Com ele recolhido, o quadro ganha a largura.
+>   - **Escolhas do agente, para o usuário confirmar:**
+>     - o menu abre **por cima** do app, em qualquer largura, e não empurra o quadro. Ele fecha pelo X, por Escape, pelo clique no fundo e ao escolher um quadro;
+>     - o `<h1>` do cabeçalho mostra o **nome do quadro aberto**, porque, com o menu fechado, nada mais diz qual quadro está na tela;
+>     - "Novo grupo", "Pessoas do grupo" e "Convites (n)" ficam na seção "Quadros". O botão "Menu" mostra um selo com o número de convites;
+>     - o deck recolhido continua sendo o destino "deck" do arraste: soltar no ícone devolve a tarefa ao deck. O ícone mostra quantas tarefas há no deck;
+>     - o estado do menu e o do deck ficam no `Shell`, só na memória: o deck continua recolhido ao trocar de quadro, e recarregar a página abre tudo de novo.
+>   - **Código:**
+>     - `Sidebar` (substitui a `SessionBar`), `MenuButton`, `icons.tsx` (SVG próprio, sem biblioteca);
+>     - o `BoardPicker` passou a ter os botões e os convites;
+>     - o `Deck` ganhou o modo recolhido, e o `App` ganhou `headerLead` no lugar de `toolbar`, com o deck controlado pelo `Shell`;
+>     - CSS do cabeçalho, do calendário, do deck e do menu.
+>   - **Testes:** os de unidade foram reescritos para o menu (`Shell`, `Sidebar`, `BoardPicker`, `MenuButton`, `Deck`, `App`, `icons`).
+>     - O E2E de contas passou a abrir o menu.
+>     - Jornadas novas: menu e cabeçalho, e deck recolhido com arraste para o ícone, as duas também no projeto `producao`. No celular, o menu por cima, com alvos de 44 px.
+>   - **Validação:**
+>     - **`test-runner` (19/12): APROVADO.** O typecheck dos 5 alvos passou, inclusive o do `e2e`. Passaram 1323 testes em 111 arquivos, com 0 falhas, e os 7 arquivos de teste alterados passaram duas vezes seguidas. Os testes irmãos, os termos proibidos e o `new Date()` estão em ordem, e nada no código cita mais a `SessionBar` nem o `boardSelect`.
+>     - **`e2e-validator` (19/12): APROVADO.** O `npm run test:e2e` passou em 33 jornadas, com 0 falhas e nenhum erro de console: 20 no desktop, 4 no mobile e 9 no producao. As 3 jornadas novas e as 7 de contas passaram, e as duas com `@producao` passaram também com a CSP estrita.
+>     - Os hooks ainda não existem neste Mac.
+>   - **Commit e push (19/12):** a pedido do usuário, antes de ele informar o teste visual. Foram juntos o CLAUDE.md e este andamento, que já estavam alterados com o registro dos agentes recriados.
+>   - **Versão de casa:** a pedido do usuário, o agente levou o `~/.quadro/app` para este commit (`git checkout --detach main` e `npm run build`). O `npm ci` ficou de fora: nenhum `package.json` nem o lockfile mudou desde o `66c9643`, e reinstalar apagaria o `node_modules` embaixo do servidor em execução. O reinício (`launchctl kickstart -k`) e o backup antes dele ficam com o usuário, porque agentes não mexem nos LaunchAgents nem no banco. Até o reinício, o servidor continua servindo o build antigo, que ele leu para a memória na subida.
+>   - **Próximo passo:** o usuário faz o backup e o reinício, e depois o teste visual pela URL da tailnet, que inclui confirmar as escolhas acima. Em seguida, o plano da 3a.
 > **Revisão 2 (17/11/2026):** o usuário esclareceu que 500 era só um exemplo: **não há teto de usuários** (ver "Crescer sem teto"). Privacidade, plano de incidente e retenção deixaram de ser pendências e viraram itens concretos (seção "Privacidade, incidente e retenção").
 > **Revisão 3 (17/11/2026):** os eventos da agenda ficam em memória enquanto a pessoa usa o app, e entra a **Fase 0: testes E2E no navegador** (Playwright), antes da Fase 1.
 > **Revisões incorporadas:** leitura independente do código para a Fase 1 (agente de planejamento) e parecer do `cybersecurity-reviewer` para as fases 2–4 (7 bloqueantes, 11 recomendados, 7 opcionais e 9 contradições com o CLAUDE.md/código — todos tratados; resumo na seção final). Os três itens que antes iam para o usuário ou o encarregado (privacidade, incidente e retenção) agora estão resolvidos na seção própria.

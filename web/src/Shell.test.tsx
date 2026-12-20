@@ -1,5 +1,6 @@
 import type { BoardSummary } from '@quadro/shared';
 import { screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { Shell, type ShellProps } from './Shell';
 import { ApiError } from './api/client';
@@ -26,7 +27,17 @@ function renderShell(api: FakeApi = withBoards(), props: Partial<ShellProps> = {
   return renderWithProviders(<Shell clock={clock} {...props} />, { api, boardId: null });
 }
 
-const boardSelect = () => screen.getByRole('combobox', { name: 'Quadro' });
+const menuButton = () => screen.getByRole('button', { name: /^Menu/ });
+const sidebar = () => screen.queryByRole('dialog', { name: 'Menu' });
+const boardsNav = () => screen.getByRole('navigation', { name: 'Quadros' });
+const boardTitle = () => screen.getByRole('heading', { level: 1 });
+
+/** O menu lateral começa fechado: quadros, convites e conta só existem depois de abri-lo. */
+async function openMenu(user: UserEvent): Promise<HTMLElement> {
+  await user.click(await screen.findByRole('button', { name: /^Menu/ }));
+  return screen.getByRole('dialog', { name: 'Menu' });
+}
+
 const lastListTasks = (api: FakeApi) => api.calls.filter((c) => c.method === 'listTasks').at(-1)?.args;
 
 describe('Shell: qual tela', () => {
@@ -58,31 +69,82 @@ describe('Shell: qual tela', () => {
     const { user } = renderShell(api);
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível falar com o servidor');
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
-    expect(await screen.findByRole('combobox', { name: 'Quadro' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Menu' })).toBeInTheDocument();
   });
 });
 
 describe('Shell: logado', () => {
-  it('mostra quem está logado (handle isolado em <bdi>) e abre o quadro pessoal', async () => {
+  it('abre o quadro pessoal, com o nome dele no cabeçalho e o menu fechado', async () => {
     const api = withBoards();
     renderShell(api);
     expect(await screen.findByRole('button', { name: /Tarefa pessoal/ })).toBeInTheDocument();
-    expect(screen.getByText('admin_00').tagName).toBe('BDI');
-    expect(screen.getByText('Admin')).toBeInTheDocument();
-    expect(boardSelect()).toHaveValue('1');
+    expect(boardTitle()).toHaveTextContent('Meu quadro');
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(screen.queryByText('admin_00')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Quadro' })).not.toBeInTheDocument();
     expect(lastListTasks(api)).toEqual([1]);
     expect(screen.queryByText('Tarefa do grupo')).not.toBeInTheDocument();
   });
 
-  it('trocar de quadro abre as tarefas dele e lembra só o id', async () => {
+  it('o menu mostra os quadros, com o aberto marcado, e embaixo quem está logado (handle em <bdi>)', async () => {
+    const { user } = renderShell();
+    await screen.findByRole('button', { name: /Tarefa pessoal/ });
+    const panel = await openMenu(user);
+    const current = within(boardsNav()).getByRole('button', { name: 'Meu quadro' });
+    expect(current).toHaveAttribute('aria-current', 'true');
+    expect(current).toHaveFocus();
+    expect(within(boardsNav()).getByRole('button', { name: 'Equipe' })).not.toHaveAttribute('aria-current');
+    expect(within(panel).getByText('admin_00').tagName).toBe('BDI');
+    expect(within(panel).getByText('Admin')).toBeInTheDocument();
+    // Enquanto o menu está aberto, o resto do app fica fora do foco e do clique.
+    expect(screen.getByRole('banner').closest('.app-frame')).toHaveAttribute('inert');
+  });
+
+  it('trocar de quadro fecha o menu, abre as tarefas dele e lembra só o id', async () => {
     const api = withBoards();
     const { user } = renderShell(api);
     await screen.findByRole('button', { name: /Tarefa pessoal/ });
-    await user.selectOptions(boardSelect(), 'Equipe');
+    await openMenu(user);
+    await user.click(within(boardsNav()).getByRole('button', { name: 'Equipe' }));
+
     expect(await screen.findByRole('button', { name: /Tarefa do grupo/ })).toBeInTheDocument();
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(boardTitle()).toHaveTextContent('Equipe');
     expect(screen.queryByText('Tarefa pessoal')).not.toBeInTheDocument();
     expect(lastListTasks(api)).toEqual([9]);
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBe('9');
+    // O foco volta para o botão do menu (o do App novo, que é um por quadro).
+    expect(menuButton()).toHaveFocus();
+    expect(screen.getByRole('banner').closest('.app-frame')).not.toHaveAttribute('inert');
+  });
+
+  it('Escape e "Fechar menu" fecham o menu e devolvem o foco ao botão', async () => {
+    const { user } = renderShell();
+    await screen.findByRole('button', { name: /Tarefa pessoal/ });
+    await openMenu(user);
+    await user.keyboard('{Escape}');
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(menuButton()).toHaveFocus();
+
+    const panel = await openMenu(user);
+    expect(menuButton()).toHaveAttribute('aria-expanded', 'true');
+    await user.click(within(panel).getByRole('button', { name: 'Fechar menu' }));
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it('o deck recolhido continua recolhido depois de trocar de quadro', async () => {
+    const { user } = renderShell();
+    await screen.findByRole('button', { name: /Tarefa pessoal/ });
+    await user.click(screen.getByRole('button', { name: 'Recolher tarefas' }));
+    expect(screen.getByRole('button', { name: 'Mostrar tarefas (1)' })).toBeInTheDocument();
+
+    await openMenu(user);
+    await user.click(within(boardsNav()).getByRole('button', { name: 'Equipe' }));
+    await waitFor(() => expect(boardTitle()).toHaveTextContent('Equipe'));
+    expect(await screen.findByRole('button', { name: 'Mostrar tarefas (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^Tarefas/ })).not.toBeInTheDocument();
   });
 
   it('o quadro lembrado só vale se a pessoa ainda o vê', async () => {
@@ -100,7 +162,8 @@ describe('Shell: logado', () => {
     window.localStorage.setItem(BOARD_STORAGE_KEY, '9');
     const { user, queryClient } = renderShell();
     await screen.findByRole('button', { name: /Tarefa do grupo/ });
-    await user.click(screen.getByRole('button', { name: 'Sair' }));
+    const panel = await openMenu(user);
+    await user.click(within(panel).getByRole('button', { name: 'Sair' }));
     expect(await screen.findByRole('link', { name: 'Entrar com Google' })).toBeInTheDocument();
     expect(queryClient.getQueryData(tasksKey(9))).toBeUndefined();
     expect(window.localStorage.getItem(BOARD_STORAGE_KEY)).toBeNull();
@@ -119,14 +182,17 @@ describe('Shell: logado', () => {
     const { user } = renderShell(api);
     await screen.findByRole('button', { name: /Tarefa pessoal/ });
 
-    await user.click(screen.getByRole('button', { name: 'Sair' }));
+    await user.click(within(await openMenu(user)).getByRole('button', { name: 'Sair' }));
     await user.type(await screen.findByRole('textbox', { name: 'E-mail de teste' }), 'bia@example.com');
     await user.click(screen.getByRole('button', { name: 'Entrar (teste)' }));
     await user.type(await screen.findByRole('textbox', { name: 'Nome de usuário' }), 'bia');
     await user.click(screen.getByRole('button', { name: 'Começar' }));
 
-    expect(await screen.findByText('bia_01')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('region', { name: 'Tarefas (0)' })).toBeInTheDocument());
+    // A conta nova começa com o menu fechado, mesmo que a anterior o tivesse deixado aberto.
+    expect(sidebar()).not.toBeInTheDocument();
+    const panel = await openMenu(user);
+    expect(within(panel).getByText('bia_01')).toBeInTheDocument();
     expect(screen.queryByText('Tarefa pessoal')).not.toBeInTheDocument();
     expect(screen.queryByText('admin_00')).not.toBeInTheDocument();
     expect(lastListTasks(api)).toEqual([100]);
@@ -134,30 +200,35 @@ describe('Shell: logado', () => {
 });
 
 describe('Shell: grupos e convites', () => {
-  it('criar um grupo abre o quadro novo', async () => {
+  it('criar um grupo abre o quadro novo e fecha o menu', async () => {
     const api = withBoards([PERSONAL_BOARD]);
     const { user } = renderShell(api);
     await screen.findByRole('button', { name: /Tarefa pessoal/ });
-    await user.click(screen.getByRole('button', { name: 'Novo grupo' }));
+    await user.click(within(await openMenu(user)).getByRole('button', { name: 'Novo grupo' }));
     await user.type(screen.getByRole('textbox', { name: 'Nome do grupo' }), 'Família');
     await user.click(screen.getByRole('button', { name: 'Criar grupo' }));
-    await waitFor(() => expect(boardSelect()).toHaveValue('100'));
-    expect(within(boardSelect()).getByRole('option', { name: 'Família' })).toBeInTheDocument();
+    await waitFor(() => expect(boardTitle()).toHaveTextContent('Família'));
     await waitFor(() => expect(lastListTasks(api)).toEqual([100]));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await openMenu(user);
+    expect(within(boardsNav()).getByRole('button', { name: 'Família' })).toHaveAttribute('aria-current', 'true');
   });
 
-  it('aceitar um convite abre o quadro do grupo', async () => {
+  it('o botão do menu avisa o convite; aceitar abre o quadro do grupo', async () => {
     const api = withBoards([PERSONAL_BOARD]);
     api.setInvites([{ boardId: 9, boardName: 'Equipe', invitedBy: 'ana_01' }]);
     const { user } = renderShell(api);
-    await user.click(await screen.findByRole('button', { name: 'Convites (1)' }));
+    expect(await screen.findByRole('button', { name: 'Menu (1 convite)' })).toBeInTheDocument();
+    const panel = await openMenu(user);
+    await user.click(within(panel).getByRole('button', { name: 'Convites (1)' }));
     const dialog = screen.getByRole('dialog', { name: 'Convites' });
     expect(within(dialog).getByText('ana_01').tagName).toBe('BDI');
     await user.click(within(dialog).getByRole('button', { name: 'Aceitar o convite para Equipe' }));
     expect(await screen.findByRole('button', { name: /Tarefa do grupo/ })).toBeInTheDocument();
-    expect(boardSelect()).toHaveValue('9');
-    expect(screen.queryByRole('button', { name: /Convites/ })).not.toBeInTheDocument();
+    expect(boardTitle()).toHaveTextContent('Equipe');
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(menuButton()).toHaveAccessibleName('Menu');
   });
 
   it('apagar o grupo volta para o quadro pessoal', async () => {
@@ -166,12 +237,15 @@ describe('Shell: grupos e convites', () => {
     api.setMembers(9, [{ userId: 1, handle: 'admin_00', displayName: 'Admin', role: 'owner', status: 'active' }]);
     const { user } = renderShell(api);
     await screen.findByRole('button', { name: /Tarefa do grupo/ });
-    await user.click(screen.getByRole('button', { name: 'Pessoas do grupo' }));
+    await user.click(within(await openMenu(user)).getByRole('button', { name: 'Pessoas do grupo' }));
     await user.click(within(screen.getByRole('dialog', { name: 'Grupo: Equipe' })).getByRole('button', { name: 'Apagar grupo' }));
     await user.click(within(screen.getByRole('alertdialog', { name: 'Apagar o grupo?' })).getByRole('button', { name: 'Apagar grupo' }));
     expect(await screen.findByRole('button', { name: /Tarefa pessoal/ })).toBeInTheDocument();
-    expect(boardSelect()).toHaveValue('1');
-    expect(within(boardSelect()).queryByRole('option', { name: 'Equipe' })).not.toBeInTheDocument();
+    expect(boardTitle()).toHaveTextContent('Meu quadro');
+
+    await openMenu(user);
+    expect(within(boardsNav()).getByRole('button', { name: 'Meu quadro' })).toHaveAttribute('aria-current', 'true');
+    expect(within(boardsNav()).queryByRole('button', { name: 'Equipe' })).not.toBeInTheDocument();
   });
 });
 
@@ -181,7 +255,7 @@ describe('Shell: apagar a conta', () => {
     api.setMe({ user: { id: 7, handle: 'ana_07', displayName: 'Ana', role: 'user', personalBoardId: 1 }, pendingProfile: null });
     window.localStorage.setItem(BOARD_STORAGE_KEY, '9');
     const { user } = renderShell(api);
-    await user.click(await screen.findByRole('button', { name: 'Minha conta' }));
+    await user.click(within(await openMenu(user)).getByRole('button', { name: 'Minha conta' }));
     await user.click(screen.getByRole('button', { name: 'Apagar minha conta' }));
     await user.type(screen.getByRole('textbox', { name: /Para confirmar/ }), 'ana_07');
     await user.click(screen.getByRole('button', { name: 'Apagar minha conta' }));

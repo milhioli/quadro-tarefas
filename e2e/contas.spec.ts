@@ -1,12 +1,17 @@
 import {
   accountEmail,
-  boardSelect,
+  boardButton,
+  boardIdByName,
+  boardTitle,
   clientHeaders,
   createTask,
   deckRegion,
   expect,
   httpStatusConsoleError,
+  menuButton,
   openAs,
+  openMenu,
+  sidebar,
   signIn,
   taskCard,
   test,
@@ -32,17 +37,24 @@ test.describe('sem sessão', () => {
     await page.getByLabel('Nome de exibição').fill('Nova Pessoa');
     await page.getByRole('button', { name: 'Começar' }).click();
 
-    const handle = page.getByText(/^nova\.pessoa_\d{2,}$/);
-    await expect(handle).toBeVisible();
-    await expect(page.getByText('Nova Pessoa', { exact: true })).toBeVisible();
     await expect(deckRegion(page)).toHaveAccessibleName('Tarefas (0)');
-    await expect(boardSelect(page).locator('option:checked')).toHaveText('Meu quadro');
+    await expect(boardTitle(page)).toHaveText('Meu quadro');
+    // A conta fica no pé do menu lateral, que começa fechado.
+    await expect(sidebar(page)).toBeHidden();
+    const handle = page.getByText(/^nova\.pessoa_\d{2,}$/);
+    let menu = await openMenu(page);
+    await expect(handle).toBeVisible();
+    await expect(menu.getByText('Nova Pessoa', { exact: true })).toBeVisible();
+    await expect(boardButton(page, 'Meu quadro')).toHaveAttribute('aria-current', 'true');
 
-    // A sessão continua depois de recarregar.
+    // A sessão continua depois de recarregar (e o menu volta fechado).
     await page.reload();
+    await expect(boardTitle(page)).toHaveText('Meu quadro');
+    await expect(handle).toBeHidden();
+    menu = await openMenu(page);
     await expect(handle).toBeVisible();
 
-    await page.getByRole('button', { name: 'Sair' }).click();
+    await menu.getByRole('button', { name: 'Sair' }).click();
     await expect(page.getByRole('button', { name: 'Entrar (teste)' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Entrar (teste)' })).toBeVisible();
@@ -60,20 +72,22 @@ test('grupo: cria, convida pelo handle, a outra pessoa aceita e vê a mesma tare
   const bia = await openAs(browser, testInfo, 'b', { username: 'bia', displayName: 'Bia' });
   try {
     await page.goto('/');
-    await page.getByRole('button', { name: 'Novo grupo' }).click();
+    await (await openMenu(page)).getByRole('button', { name: 'Novo grupo' }).click();
     const create = page.getByRole('dialog', { name: 'Novo grupo' });
     await create.getByLabel('Nome do grupo').fill('Equipe E2E');
     await create.getByRole('button', { name: 'Criar grupo' }).click();
     await expect(create).toBeHidden();
-    await expect(boardSelect(page).locator('option:checked')).toHaveText('Equipe E2E');
-    const groupId = Number(await boardSelect(page).inputValue());
+    // Criar abre o quadro novo e fecha o menu.
+    await expect(sidebar(page)).toBeHidden();
+    await expect(boardTitle(page)).toHaveText('Equipe E2E');
+    const groupId = await boardIdByName(page.request, 'Equipe E2E');
 
     // A tarefa vai para o quadro do grupo, não para o pessoal.
     await createTask(page.request, { title: 'Tarefa do grupo' }, groupId);
     await page.reload();
     await expect(taskCard(deckRegion(page), 'Tarefa do grupo')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Pessoas do grupo' }).click();
+    await (await openMenu(page)).getByRole('button', { name: 'Pessoas do grupo' }).click();
     const group = page.getByRole('dialog', { name: 'Grupo: Equipe E2E' });
     await group.getByLabel('Convidar pelo nome de usuário').fill(bia.account.handle);
     await group.getByRole('button', { name: 'Convidar' }).click();
@@ -85,21 +99,26 @@ test('grupo: cria, convida pelo handle, a outra pessoa aceita e vê a mesma tare
     expect((await bia.context.request.get(`/api/boards/${groupId}/tasks`)).status()).toBe(404);
 
     await bia.page.goto('/');
-    await bia.page.getByRole('button', { name: 'Convites (1)' }).click();
+    // O menu começa fechado: o botão dele avisa o convite.
+    await expect(menuButton(bia.page)).toHaveAccessibleName('Menu (1 convite)');
+    await (await openMenu(bia.page)).getByRole('button', { name: 'Convites (1)' }).click();
     const invites = bia.page.getByRole('dialog', { name: 'Convites' });
     await expect(invites.getByText(account?.handle ?? '', { exact: true })).toBeVisible();
     await invites.getByRole('button', { name: 'Aceitar o convite para Equipe E2E' }).click();
     await expect(taskCard(deckRegion(bia.page), 'Tarefa do grupo')).toBeVisible();
-    await expect(boardSelect(bia.page).locator('option:checked')).toHaveText('Equipe E2E');
+    await expect(boardTitle(bia.page)).toHaveText('Equipe E2E');
+    await expect(menuButton(bia.page)).toHaveAccessibleName('Menu');
 
     // O quadro pessoal de quem criou o grupo continua só dele.
     expect((await bia.context.request.get(`/api/boards/${account?.boardId}/tasks`)).status()).toBe(404);
 
-    await bia.page.getByRole('button', { name: 'Pessoas do grupo' }).click();
+    await (await openMenu(bia.page)).getByRole('button', { name: 'Pessoas do grupo' }).click();
     await bia.page.getByRole('dialog', { name: 'Grupo: Equipe E2E' }).getByRole('button', { name: 'Sair do grupo' }).click();
     await bia.page.getByRole('alertdialog', { name: 'Sair do grupo?' }).getByRole('button', { name: 'Sair do grupo' }).click();
-    await expect(boardSelect(bia.page).locator('option:checked')).toHaveText('Meu quadro');
-    await expect(boardSelect(bia.page).locator('option', { hasText: 'Equipe E2E' })).toHaveCount(0);
+    await expect(boardTitle(bia.page)).toHaveText('Meu quadro');
+    await openMenu(bia.page);
+    await expect(boardButton(bia.page, 'Meu quadro')).toHaveAttribute('aria-current', 'true');
+    await expect(boardButton(bia.page, 'Equipe E2E')).toHaveCount(0);
     expect((await bia.context.request.get(`/api/boards/${groupId}/tasks`)).status()).toBe(404);
 
     expect(bia.consoleErrors, 'erros no console do navegador da Bia').toEqual([]);
@@ -164,7 +183,7 @@ test('apagar a conta: o grupo passa para quem participa, e a tela de entrada avi
     expect((await bia.context.request.post(`/api/invites/${shared}/accept`, { headers: clientHeaders() })).status()).toBe(200);
 
     await page.goto('/');
-    await page.getByRole('button', { name: 'Minha conta' }).click();
+    await (await openMenu(page)).getByRole('button', { name: 'Minha conta' }).click();
     await page.getByRole('dialog', { name: 'Minha conta' }).getByRole('button', { name: 'Apagar minha conta' }).click();
     const confirm = page.getByRole('alertdialog', { name: 'Apagar sua conta?' });
     await expect(confirm.getByText('Equipe que fica, Só meu')).toBeVisible();
@@ -197,8 +216,9 @@ test('apagar a conta: o grupo passa para quem participa, e a tela de entrada avi
 
 test('quem não é admin não vê "Contas", e a rota responde como se não existisse', async ({ page, request }) => {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Minha conta' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Contas' })).toHaveCount(0);
+  const menu = await openMenu(page);
+  await expect(menu.getByRole('button', { name: 'Minha conta' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Contas', exact: true })).toHaveCount(0);
   const response = await request.get('/api/admin/users', { headers: clientHeaders() });
   expect(response.status()).toBe(404);
 });
@@ -212,10 +232,10 @@ test.describe('admin', () => {
     try {
       const handle = bia.account.handle;
       await bia.page.goto('/');
-      await expect(bia.page.getByRole('button', { name: 'Minha conta' })).toBeVisible();
+      await expect((await openMenu(bia.page)).getByRole('button', { name: 'Minha conta' })).toBeVisible();
 
       await page.goto('/');
-      await page.getByRole('button', { name: 'Contas' }).click();
+      await (await openMenu(page)).getByRole('button', { name: 'Contas', exact: true }).click();
       const accounts = page.getByRole('dialog', { name: 'Contas' });
       const own = accounts.getByRole('listitem').filter({ hasText: 'Você' });
       await expect(own).toHaveCount(1);

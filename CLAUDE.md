@@ -1,6 +1,6 @@
 # Quadro de tarefas
 
-Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Em cada quadro: deck de tarefas à esquerda e quadro à direita, com colunas de segunda a sexta e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist.
+Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O desenvolvimento roda só em `127.0.0.1`. Fora da máquina, há dois caminhos: o pacote de deploy (`deploy/`, Fase 2b; ver "Produção e deploy") e a versão de casa (`docs/casa.md`; ver "Versão de casa"), que fica só na rede privada do Tailscale. Os quadros e a conta ficam num menu lateral, fechado por padrão. Em cada quadro: deck de tarefas à esquerda (recolhível) e quadro à direita, com colunas de segunda a sexta e 34 linhas de 30 min (`05:00 – 05:30` a `21:30 – 22:00`). Uma tarefa ocupa `span` slots seguidos (1 a 34) a partir de `slot`. Arrastar move a tarefa; soltar sobre outra do mesmo tamanho troca as duas, e sobre qualquer outra sobreposição o servidor recusa com 409. O "Resetar quadro" devolve tudo ao deck. Cada tarefa tem um modal com editor rico (TipTap) que permite checklist.
 
 - O repositório usa npm workspaces: `shared/` (regras puras e zod), `server/` (Fastify + `node:sqlite`) e `web/` (React + Vite).
 - Exige Node ≥ 24.
@@ -41,7 +41,11 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
   - os agentes `test-runner`, `e2e-validator` e `cybersecurity-reviewer`;
   - os hooks que impedem o agente principal de rodar testes e exigem a validação antes de encerrar.
 - Se algum deles não existir na máquina, **avise o usuário**. Não rode os testes no agente principal para compensar.
-- O runbook da skill `e2e-validation` ainda não cobre este projeto. O `e2e-validator` pode recusar a suíte inteira ou o `--repeat-each`. Nesse caso, peça ao usuário para rodar `npm run test:e2e`, em vez de contornar com outro agente.
+- **No Mac (19/12/2026), os três agentes foram recriados** em `~/.claude/agents`, a partir das regras deste arquivo, porque os originais ficaram no Windows. Os hooks ainda não foram recriados.
+  - O `test-runner` faz o typecheck, o `npm test`, os irmãos, os termos proibidos, o `new Date()` e a auditoria de dependências.
+  - O `e2e-validator` roda o `npm run test:e2e` direto, sem depender da skill `e2e-validation`.
+  - O `cybersecurity-reviewer` devolve veredito, bloqueantes, recomendados e opcionais.
+- O `e2e-validator` original, do Windows, dependia do runbook da skill `e2e-validation`, que não cobre este projeto, e podia recusar a suíte inteira ou o `--repeat-each`. Nesse caso, peça ao usuário para rodar `npm run test:e2e`, em vez de contornar com outro agente.
 - No Windows, a ferramenta Bash (Git Bash) transforma `\\` em `\` dentro de heredoc e às vezes falha em blocos longos. Grave regex, escapes e caminhos com Write/Edit, e depois confira com Grep por `\\`.
 - Memórias locais do Claude não vão para outra máquina. O que precisa sobreviver fica neste arquivo ou em `docs/`.
 - **Docker (pacote de deploy):** agentes podem rodar `docker build -f deploy/Dockerfile .`, `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet` e `caddy validate` com variáveis fictícias. Agentes **nunca** leem o arquivo de ambiente do deploy, sobem o compose com ele, montam/copiam/leem os volumes do deploy (há contas reais no banco e a chave da CA local no `caddy_data`) nem rodam `docker logs`, `docker inspect` ou `exec env` no stack real. Se o Docker Desktop estiver parado, peça ao usuário para abri-lo; não o inicie por conta própria.
@@ -175,7 +179,13 @@ Quadro semanal em pt-BR, com contas (login Google), quadro pessoal e grupos. O d
 - O `renderWithProviders` abre o quadro 1 por padrão (`BoardProvider`). Para o `Shell` e as telas de conta, que escolhem o quadro, passe `boardId: null`.
 - O `Modal` foca o primeiro elemento focável, que é o X do cabeçalho. Um modal com formulário passa `initialFocusRef` para o primeiro campo.
 - Handle de pessoa na tela vai sempre num `<bdi>`, com `{' '}` antes, para não colar no nome de exibição.
+- **Menu lateral (`Sidebar`):** começa fechado. Os quadros, os convites, "Minha conta", "Contas" e "Sair" só existem depois de clicar no botão "Menu".
+  - Nos testes, use a regex `/^Menu/` para achar o botão, porque o nome vira "Menu (1 convite)" quando há convite. Os helpers são `openMenu` (no `Shell.test.tsx` e em `e2e/fixtures.ts`), `boardButton` e `boardTitle`.
+  - O quadro aberto aparece no `<h1>` do cabeçalho e, no menu, como o botão com `aria-current="true"`.
+  - Escolher um quadro, o X, Escape e o clique no fundo fecham o menu, e o foco volta para o botão "Menu". Enquanto o menu está aberto, o `.app-frame` fica `inert`. Os modais abertos pelo menu vão por portal, e o Escape deles não fecha o menu.
+- **Deck recolhido:** vira o botão "Mostrar tarefas (n)", que continua sendo o destino `deck` do arraste. O estado do deck e o do menu ficam no `Shell`, só na memória: nada disso vai para o `localStorage`. Sem as props do Shell, o `App` guarda o estado do deck sozinho.
 - **CSP estrita do HTML (projeto `producao`):** nada de `<style>` inline, `setAttribute('style')`, script ou fonte de fora. O `style` do React (CSSOM) pode.
+  - Os ícones (`components/icons.tsx`) são SVG inline com cor e traço por atributo, nunca por `style`.
   - O `TaskEditor` usa `injectCSS: false`. As regras base do ProseMirror estão copiadas no `app.css`, e ao atualizar o TipTap é preciso conferir de novo o `src/style.ts` do `@tiptap/core`.
 - A `/privacidade` é escolhida pelo `pathname` no `main.tsx`, sem `Shell` e sem `/api/me`. O servidor precisa ter a mesma rota em `webDist.ts` (`PRIVACY_PATH` do shared).
 - O aviso `conta-apagada` da tela de entrada é interno (vem do `Shell`) e nunca é lido da URL.

@@ -77,13 +77,19 @@ interface Notice {
 
 export interface AppProps {
   clock: Clock;
-  /** Barra acima do cabeçalho (quadro aberto, conta e Sair), vinda do Shell. */
-  toolbar?: ReactNode;
+  /** Começo do cabeçalho (botão do menu e nome do quadro aberto), vindo do Shell. */
+  headerLead?: ReactNode;
   /** Rodapé (privacidade e contato), depois da área principal, dentro do layout de altura fixa. */
   footer?: ReactNode;
+  /**
+   * Deck recolhido. O Shell guarda o estado para ele sobreviver à troca de quadro
+   * (há um App por quadro); sem ele, o App guarda o próprio.
+   */
+  deckCollapsed?: boolean;
+  onDeckCollapsedChange?: (collapsed: boolean) => void;
 }
 
-export function App({ clock, toolbar, footer }: AppProps) {
+export function App({ clock, headerLead, footer, deckCollapsed, onDeckCollapsedChange }: AppProps) {
   const today = useToday(clock);
   // Celular: agenda por toque. Desktop: deck + quadro com arraste.
   const isMobile = useMediaQuery(MOBILE_QUERY);
@@ -97,6 +103,9 @@ export function App({ clock, toolbar, footer }: AppProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [activeTaskId, setActiveTaskId] = useState<number | null>(null);
+  const [ownDeckCollapsed, setOwnDeckCollapsed] = useState(false);
+  const isDeckCollapsed = deckCollapsed ?? ownDeckCollapsed;
+  const setDeckCollapsed = onDeckCollapsedChange ?? setOwnDeckCollapsed;
 
   // Só ponteiro: Enter/Espaço no cartão abrem a tarefa.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: POINTER_ACTIVATION }));
@@ -208,7 +217,12 @@ export function App({ clock, toolbar, footer }: AppProps) {
         onDragCancel={() => setActiveTaskId(null)}
         accessibility={{ announcements, screenReaderInstructions }}
       >
-        <Deck tasks={deck} onOpenTask={openTask} />
+        <Deck
+          tasks={deck}
+          onOpenTask={openTask}
+          collapsed={isDeckCollapsed}
+          onCollapsedChange={setDeckCollapsed}
+        />
         <Board
           columns={columns}
           layout={layout}
@@ -225,12 +239,10 @@ export function App({ clock, toolbar, footer }: AppProps) {
 
   return (
     <div className="app">
-      {toolbar}
+      {/* Uma linha só: menu e quadro, o calendário lado a lado e as ações. */}
       <header className="app-header">
-        <div className="app-header__intro">
-          <h1 className="app-title">Quadro de tarefas</h1>
-          <CalendarHeader today={today} calendarError={calendarError} />
-        </div>
+        {headerLead ? <div className="app-header__lead">{headerLead}</div> : null}
+        <CalendarHeader today={today} calendarError={calendarError} />
         <div className="app-header__actions">
           <button type="button" className="button button--primary" onClick={() => setModal({ kind: 'create' })}>
             Nova tarefa

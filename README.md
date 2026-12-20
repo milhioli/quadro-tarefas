@@ -4,7 +4,9 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
 
 - **Contas:** cada pessoa entra com Google e escolhe um nome de usuário. O sistema acrescenta um número, e o resultado (ex.: `ana_07`) é o nome pelo qual os outros a encontram.
 - **Quadros:** cada conta tem o seu quadro pessoal. Um **grupo** tem um quadro compartilhado: quem criou convida pelo nome de usuário, e a pessoa aceita ou recusa.
-- **Deck** à esquerda com as tarefas ainda não agendadas.
+- **Menu lateral:** fica fechado e abre pelo botão **Menu** do cabeçalho. Em cima, a seção **Quadros** tem um botão para cada quadro, além de "Novo grupo", "Pessoas do grupo" e os convites. Embaixo fica a conta: "Minha conta", "Contas" (admin) e "Sair". Quando há convite, o botão **Menu** mostra quantos.
+- **Cabeçalho** numa linha só: o menu, o nome do quadro aberto, o calendário e as ações.
+- **Deck** à esquerda com as tarefas ainda não agendadas. Ele pode ser **recolhido**: vira um ícone de caixa de entrada à esquerda do quadro, que ganha a largura. Soltar uma tarefa no ícone devolve a tarefa ao deck.
 - **Quadro** à direita, com colunas de segunda a sexta da semana atual e 34 linhas de 30 minutos (`05:00 – 05:30` até `21:30 – 22:00`).
 - Arraste uma tarefa do deck para uma célula, entre células ou de volta para o deck. Cada horário tem uma tarefa só.
 - Uma tarefa pode ter **duração**: uma faixa de 30 min ou várias seguidas no mesmo dia (ex.: 05:00 – 20:00).
@@ -14,7 +16,7 @@ Quadro semanal de tarefas, em pt-BR, com contas e grupos. No desenvolvimento rod
   - se as duas têm o mesmo tamanho, elas **trocam** de lugar;
   - se não, aparece o aviso de horário ocupado e nada muda.
 - Também dá para agendar sem arrastar: no modal da tarefa, o campo **Quando** escolhe o dia, o horário e até quando vai. Horários ocupados aparecem desabilitados.
-- Fora do quadro aparece o calendário brasileiro: mês, "Semana N de M", hoje e o próximo feriado.
+- No cabeçalho, lado a lado, aparece o calendário brasileiro: mês, "Semana N de M", hoje e o próximo feriado.
 - **Feriados** aparecem como **bolinhas** no topo e nos cabeçalhos dos dias: vermelha para feriado nacional, azul para ponto facultativo (Carnaval e Corpus Christi). Clicar numa bolinha abre o modal com os feriados.
 - **Resetar quadro** devolve todas as tarefas ao deck, sem apagar nenhuma.
 - Cada tarefa abre um modal com título, cor e um editor rico com títulos, listas, **checklist**, citação e desfazer/refazer.

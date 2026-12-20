@@ -1,4 +1,4 @@
-import { createTask, expect, slotLabel, test } from './fixtures';
+import { boardButton, boardTitle, clientHeaders, createTask, expect, openMenu, sidebar, slotLabel, test } from './fixtures';
 
 // Roda no projeto "mobile" (Pixel 7, ≤ 768 px): o quadro com arraste dá lugar à agenda por toque.
 
@@ -65,4 +65,26 @@ test('"+ livre" abre Nova tarefa já com o dia e o horário', async ({ page }) =
   await dialog.getByRole('button', { name: 'Salvar' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('tabpanel').getByRole('button', { name: `${nine} Estudar` })).toBeVisible();
+});
+
+test('o menu lateral abre por cima da agenda, com alvos de toque de 44 px, e troca de quadro', async ({ page, request }) => {
+  const created = await request.post('/api/boards', { headers: clientHeaders(), data: { name: 'Casa' } });
+  expect(created.status()).toBe(201);
+  await page.goto('/');
+  await expect(boardTitle(page)).toHaveText('Meu quadro');
+  await expect(sidebar(page)).toBeHidden();
+
+  // O fundo escuro fecha o menu (o toque fora do painel, que tem no máximo 300 px).
+  await openMenu(page);
+  await page.getByTestId('sidebar-backdrop').click({ position: { x: 380, y: 400 } });
+  await expect(sidebar(page)).toBeHidden();
+
+  const menu = await openMenu(page);
+  for (const target of [boardButton(page, 'Casa'), menu.getByRole('button', { name: 'Minha conta' })]) {
+    expect((await target.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
+  await boardButton(page, 'Casa').click();
+  await expect(sidebar(page)).toBeHidden();
+  await expect(boardTitle(page)).toHaveText('Casa');
+  await expect(page.getByRole('group', { name: 'Visualização' })).toBeVisible();
 });

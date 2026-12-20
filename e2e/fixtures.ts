@@ -145,9 +145,42 @@ export function notice(page: Page): Locator {
   return page.locator('.notice');
 }
 
-/** Seletor do quadro aberto, na barra da sessão. */
-export function boardSelect(page: Page): Locator {
-  return page.getByRole('combobox', { name: 'Quadro' });
+/** Botão "Menu" do cabeçalho. O nome vira "Menu (1 convite)" quando há convite, por isso a regex. */
+export function menuButton(page: Page): Locator {
+  return page.getByRole('button', { name: /^Menu/ });
+}
+
+/** Menu lateral (diálogo "Menu"): os quadros em cima e a conta embaixo. */
+export function sidebar(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Menu', exact: true });
+}
+
+/** Abre o menu lateral, que começa fechado, e devolve o painel. */
+export async function openMenu(page: Page): Promise<Locator> {
+  await menuButton(page).click();
+  const panel = sidebar(page);
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** Botão de um quadro na seção "Quadros" do menu (o aberto tem aria-current="true"). */
+export function boardButton(page: Page, name: string): Locator {
+  return page.getByRole('navigation', { name: 'Quadros' }).getByRole('button', { name, exact: true });
+}
+
+/** Nome do quadro aberto, no começo do cabeçalho. */
+export function boardTitle(page: Page): Locator {
+  return page.getByRole('heading', { level: 1 });
+}
+
+/** Id de um quadro da pessoa pelo nome (pela API, que divide os cookies com a página). */
+export async function boardIdByName(request: APIRequestContext, name: string): Promise<number> {
+  const response = await request.get('/api/boards');
+  expect(response.status()).toBe(200);
+  const { boards } = (await response.json()) as { boards: Array<{ id: number; name: string }> };
+  const found = boards.find((board) => board.name === name);
+  if (!found) throw new Error(`Quadro "${name}" não encontrado`);
+  return found.id;
 }
 
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {

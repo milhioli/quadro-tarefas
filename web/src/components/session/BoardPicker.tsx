@@ -1,6 +1,8 @@
 import type { BoardSummary, MeUser } from '@quadro/shared';
 import { useId, useState } from 'react';
+import { useInvites } from '../../api/account';
 import { GroupModal } from './GroupModal';
+import { InvitesModal } from './InvitesModal';
 import { NewGroupModal } from './NewGroupModal';
 
 export interface BoardPickerProps {
@@ -14,37 +16,53 @@ export function boardLabel(board: BoardSummary): string {
   return board.kind === 'personal' ? 'Meu quadro' : board.name;
 }
 
-/** Escolhe o quadro aberto, cria grupos e abre as pessoas do grupo atual. */
+type PickerModal = 'none' | 'new' | 'group' | 'invites';
+
+/**
+ * Seção "Quadros" do menu lateral: um botão por quadro (o aberto com
+ * `aria-current`), criar grupo, as pessoas do grupo aberto e os convites recebidos.
+ */
 export function BoardPicker({ user, boards, boardId, onChoose }: BoardPickerProps) {
-  const [modal, setModal] = useState<'none' | 'new' | 'group'>('none');
-  const selectId = useId();
+  const [modal, setModal] = useState<PickerModal>('none');
+  const invites = useInvites();
+  const headingId = useId();
   const current = boards.find((board) => board.id === boardId);
+  const pending = invites.data?.length ?? 0;
 
   return (
-    <div className="board-picker">
-      <label className="board-picker__label" htmlFor={selectId}>
-        Quadro
-      </label>
-      <select
-        id={selectId}
-        className="input board-picker__select"
-        value={boardId}
-        onChange={(event) => onChoose(Number(event.target.value))}
-      >
+    <nav className="board-picker" aria-labelledby={headingId}>
+      <h2 id={headingId} className="sidebar__heading">
+        Quadros
+      </h2>
+      <ul className="board-picker__list">
         {boards.map((board) => (
-          <option key={board.id} value={board.id}>
-            {boardLabel(board)}
-          </option>
+          <li key={board.id}>
+            <button
+              type="button"
+              className="board-picker__board"
+              aria-current={board.id === boardId ? 'true' : undefined}
+              onClick={() => onChoose(board.id)}
+            >
+              {boardLabel(board)}
+            </button>
+          </li>
         ))}
-      </select>
-      {current?.kind === 'group' ? (
-        <button type="button" className="button" onClick={() => setModal('group')}>
-          Pessoas do grupo
+      </ul>
+      <div className="board-picker__actions">
+        {current?.kind === 'group' ? (
+          <button type="button" className="sidebar__link" onClick={() => setModal('group')}>
+            Pessoas do grupo
+          </button>
+        ) : null}
+        <button type="button" className="sidebar__link" onClick={() => setModal('new')}>
+          Novo grupo
         </button>
-      ) : null}
-      <button type="button" className="button" onClick={() => setModal('new')}>
-        Novo grupo
-      </button>
+        {pending > 0 ? (
+          <button type="button" className="sidebar__link" onClick={() => setModal('invites')}>
+            {`Convites (${pending})`}
+          </button>
+        ) : null}
+      </div>
 
       {modal === 'new' ? (
         <NewGroupModal
@@ -66,6 +84,15 @@ export function BoardPicker({ user, boards, boardId, onChoose }: BoardPickerProp
           }}
         />
       ) : null}
-    </div>
+      {modal === 'invites' ? (
+        <InvitesModal
+          onClose={() => setModal('none')}
+          onAccepted={(board) => {
+            setModal('none');
+            onChoose(board.id);
+          }}
+        />
+      ) : null}
+    </nav>
   );
 }

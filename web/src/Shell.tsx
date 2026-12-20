@@ -1,13 +1,15 @@
 import type { MeUser } from '@quadro/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from './App';
-import { useBoards, useMe } from './api/account';
+import { useBoards, useInvites, useMe } from './api/account';
 import { BoardProvider } from './api/BoardContext';
 import { describeError } from './api/client';
 import { AppFooter } from './components/AppFooter';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { ProfileScreen } from './components/auth/ProfileScreen';
-import { SessionBar } from './components/session/SessionBar';
+import { boardLabel } from './components/session/BoardPicker';
+import { MenuButton } from './components/session/MenuButton';
+import { Sidebar } from './components/session/Sidebar';
 import {
   browserBoardStorage,
   clearBoardChoice,
@@ -92,11 +94,27 @@ interface SignedInProps {
 
 function SignedIn({ user, clock, storage, onLoggedOut, onAccountDeleted }: SignedInProps) {
   const boards = useBoards();
+  const invites = useInvites();
   const [chosen, setChosen] = useState<number | null>(() => loadBoardChoice(storage));
+  // Menu e deck ficam aqui, fora do App (que é um por quadro), e só na memória:
+  // o menu começa sempre fechado e nada disso vai para o localStorage.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [deckCollapsed, setDeckCollapsed] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const menuWasOpen = useRef(false);
+
+  // Fechou o menu (X, Escape, fundo ou um quadro escolhido): o foco volta para o botão "Menu".
+  useEffect(() => {
+    if (menuWasOpen.current && !menuOpen) menuButtonRef.current?.focus();
+    menuWasOpen.current = menuOpen;
+  }, [menuOpen]);
+
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const choose = useCallback(
     (boardId: number) => {
       setChosen(boardId);
       saveBoardChoice(storage, boardId);
+      setMenuOpen(false);
     },
     [storage],
   );
@@ -117,24 +135,42 @@ function SignedIn({ user, clock, storage, onLoggedOut, onAccountDeleted }: Signe
   }
 
   const boardId = pickBoard(boards.data, chosen, user.personalBoardId);
+  const current = boards.data.find((board) => board.id === boardId);
   return (
     <BoardProvider boardId={boardId}>
-      {/* Um App por quadro: trocar de quadro não leva estado (modal, arraste) de um para o outro. */}
-      <App
-        key={boardId}
-        clock={clock}
-        toolbar={
-          <SessionBar
-            user={user}
-            boards={boards.data}
-            boardId={boardId}
-            onChooseBoard={choose}
-            onLoggedOut={onLoggedOut}
-            onAccountDeleted={onAccountDeleted}
-          />
-        }
-        footer={<AppFooter />}
-      />
+      {/* Com o menu aberto, o resto do app sai do foco e do clique (o menu age como um modal). */}
+      <div className="app-frame" inert={menuOpen}>
+        {/* Um App por quadro: trocar de quadro não leva estado (modal, arraste) de um para o outro. */}
+        <App
+          key={boardId}
+          clock={clock}
+          headerLead={
+            <>
+              <MenuButton
+                ref={menuButtonRef}
+                expanded={menuOpen}
+                pendingInvites={invites.data?.length ?? 0}
+                onClick={() => setMenuOpen(true)}
+              />
+              <h1 className="app-title">{current ? boardLabel(current) : 'Meu quadro'}</h1>
+            </>
+          }
+          deckCollapsed={deckCollapsed}
+          onDeckCollapsedChange={setDeckCollapsed}
+          footer={<AppFooter />}
+        />
+      </div>
+      {menuOpen ? (
+        <Sidebar
+          user={user}
+          boards={boards.data}
+          boardId={boardId}
+          onChooseBoard={choose}
+          onClose={closeMenu}
+          onLoggedOut={onLoggedOut}
+          onAccountDeleted={onAccountDeleted}
+        />
+      ) : null}
     </BoardProvider>
   );
 }
